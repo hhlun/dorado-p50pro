@@ -1,0 +1,62 @@
+{
+ "admin/udx": {
+  "title": "Dorado",
+  "order": 35,
+  "action": {
+   "type": "firstchild"
+  },
+  "depends": {
+   "acl": [
+    "luci-app-udx"
+   ]
+  }
+ },
+ "admin/udx/overview": {
+  "title": "总览与网络控制",
+  "order": 10,
+  "action": {
+   "type": "view",
+   "path": "udx/overview"
+  }
+ },
+ "admin/udx/cellular": {
+  "title": "频段、小区与 APN",
+  "order": 20,
+  "action": {
+   "type": "view",
+   "path": "udx/cellular"
+  }
+ },
+ "admin/udx/sms": {
+  "title": "短信管理",
+  "order": 30,
+  "action": {
+   "type": "view",
+   "path": "udx/sms"
+  }
+ },
+ "admin/udx/at": {
+  "title": "AT 终端与 IMEI",
+  "order": 40,
+  "action": {
+   "type": "view",
+   "path": "udx/at"
+  }
+ },
+ "admin/udx/hardware": {
+  "title": "硬件与平台",
+  "order": 50,
+  "action": {
+   "type": "view",
+   "path": "udx/hardware"
+  }
+ },
+ "admin/udx/signal": {
+  "title": "信号看板",
+  "order": 60,
+  "action": {
+   "type": "view",
+   "path": "udx/signal"
+  }
+ }
+}

@@ -1,0 +1,33 @@
+--- a/common/dloader/dl_cmd_proc.c
++++ b/common/dloader/dl_cmd_proc.c
+@@ -176,7 +176,8 @@
+ 		erase_rootflag(&root_stat);
+ 	}
+  uchar backup_partition_name[MAX_PARTITION_NAME_SIZE]={0};
+- if(!strcmp(partition_name,"uboot")||!strcmp(partition_name,"trustos")||!strcmp(partition_name,"sml")) {
++ /* Starting a download can erase the target. Keep the fallback slot intact. */
++ if(!strcmp(partition_name,"trustos")||!strcmp(partition_name,"sml")) {
+   strcpy(backup_partition_name,partition_name);
+   strcat(backup_partition_name,"bak");
+   op_res=dl_download_start(backup_partition_name,size,nv_checksum);
+--- a/common/dloader/dl_nand_operate.c
++++ b/common/dloader/dl_nand_operate.c
+@@ -619,6 +619,9 @@
+ OPERATE_STATUS dl_download_start(char *name,uint32_t size,uint32_t nv_checksum)
+ {
+  int ret;
++ /* Boot slots are independent, including after an interrupted paired write. */
++ if (!strcmp(name, "uboot") || !strcmp(name, "ubootbak"))
++  memset(&backup_dl_stat, 0, sizeof(backup_dl_stat));
+  printf("dl_download_start(): check secure part. name:%s, size:%d.\n",name,size);
+  if(sy108_download_needs_buffering(name)!=-1) {
+   printf("fdl2_download_start(): the part should be checked. %s\n",name);
+@@ -648,7 +651,7 @@
+ init:
+  dl_stat.total_dl_size=size;dl_stat.recv_size=0;dl_stat.unsv_size=0;
+  dl_stat.buf=fdl_buf;dl_stat.rp=0;dl_stat.wp=0;dl_stat.bufsize=fdl_buf_size;
+- if(!strcmp(dl_stat.mtd.name,"ubootbak")||!strcmp(dl_stat.mtd.name,"trustosbak")||!strcmp(dl_stat.mtd.name,"smlbak"))
++ if(!strcmp(dl_stat.mtd.name,"trustosbak")||!strcmp(dl_stat.mtd.name,"smlbak"))
+  {
+   memset(&backup_dl_stat,0,sizeof(dl_stat));
+   memcpy(&backup_dl_stat,&dl_stat,sizeof(dl_stat));

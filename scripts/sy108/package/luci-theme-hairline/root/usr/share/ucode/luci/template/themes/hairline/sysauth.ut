@@ -1,0 +1,31 @@
+{#
+ luci-theme-hairline 1.0 — login page
+ Licensed to the public under the Apache License 2.0.
+-#}
+{%
+	const boardinfo = ubus.call('system', 'board') ?? {};
+	/* 有没有未读短信:只取一个是或否,号码和内容不进页面。单独连接、最多等 1 秒,后台卡住也不耽误登录 */
+	let unread = false;
+	try { unread = length(filter(require('ubus').connect(null, 1)?.call('udx.cellular', 'sms_history_status')?.inbox, r => !r.read)) > 0; } catch (e) {}
+-%}
+{% include('header', { blank_page: true }) %}
+<main class="login view-enter"><div class="login-box">
+	<div class="login-head"><span class="login-logo"><img src="{{ media }}/logo.svg" alt="" width="48" height="48">{% if (unread): %}<span class="login-mail" role="img" aria-label="有未读短信"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7.5 8.5 6 8.5-6"/></svg></span>{% endif %}</span><h1>{{ striptags(boardinfo?.hostname ?? 'ImmortalWrt') }}</h1><p>Dorado · P50 Pro 5G</p></div>
+	<form method="post" id="lf">
+		{% if (fuser): %}
+		<div class="alert-message error" role="alert"><p>用户名或密码不对，请再试一次。</p></div>
+		{% endif %}
+		<div class="hl-card">
+			<div class="login-field"><label for="luci_username">用户名</label><input class="hl-input" type="text" name="luci_username" id="luci_username" autocomplete="username" value="{{ entityencode(duser ?? '', true) }}"></div>
+			<div class="login-field"><label for="luci_password">密码</label><input class="hl-input" type="password" name="luci_password" id="luci_password" autocomplete="current-password" autofocus></div>
+		</div>
+		<input type="hidden" name="luci_magic" value="{{ luci_magic }}">
+		<button class="hl-btn hl-btn-primary" type="submit">登录</button>
+	</form>
+	<p class="login-foot">Powered by ImmortalWrt · LuCI · Hairline</p>
+</div></main>
+<script>
+/* 新的一次登录:短信胶囊可以再弹一次 */
+try{sessionStorage.removeItem('dorado-sms-capsule');sessionStorage.removeItem('dorado-tabs')}catch(e){}
+</script>
+{% include('footer', { blank_page: true }) %}

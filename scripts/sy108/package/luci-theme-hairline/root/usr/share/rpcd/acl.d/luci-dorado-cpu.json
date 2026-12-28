@@ -1,0 +1,20 @@
+{
+  "luci-dorado-cpu": {
+    "description": "Read CPU 0 and CPU 1 clock rates",
+    "read": {
+      "ubus": {
+        "file": [
+          "read"
+        ]
+      },
+      "file": {
+        "/sys/kernel/debug/clk/core0-clk/clk_rate": [
+          "read"
+        ],
+        "/sys/kernel/debug/clk/core1-clk/clk_rate": [
+          "read"
+        ]
+      }
+    }
+  }
+}

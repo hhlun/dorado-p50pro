@@ -1,0 +1,840 @@
+--- a/arch/arm/lib/board.c
++++ b/arch/arm/lib/board.c
+@@ -33,6 +33,9 @@
+ #include <nand.h>
+ #include <onenand_uboot.h>
+ #include <mmc.h>
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ #include <scsi.h>
+ #include <status_led.h>
+ #include <libfdt.h>
+@@ -283,7 +286,7 @@
+ extern int sy108_boot_early(void);
+ #endif
+ init_fnc_t *init_sequence[] = {
+-#ifdef CONFIG_SY108_NATIVE_BOOT
++#if defined(CONFIG_SY108_NATIVE_BOOT) && !defined(CONFIG_DORADO_SKIP_BOOT_EARLY)
+  sy108_boot_early, /* snapshot before reset-reason reads or storage access */
+ #endif
+ 	arch_cpu_init,		/* basic arch cpu dependent setup */
+@@ -585,6 +588,12 @@
+ 	ulong malloc_start;
+ #if !defined(CONFIG_SYS_NO_FLASH)
+ 	ulong flash_size;
++#endif
++
++#if defined(CONFIG_DORADO_BOOT_LOG) && defined(CONFIG_DORADO_SKIP_BOOT_EARLY)
++	/* v5 control: early init was skipped; BSS is valid here.  Start logging
++	 * without depending on sy108_boot_early() having run. */
++	dorado_log_boot_begin();
+ #endif
+ 
+ #if defined(CONFIG_SPRD_LOG) && defined(CONFIG_DTS_MEM_LAYOUT)
+@@ -664,8 +673,18 @@
+ #endif
+ 
+ #if defined(CONFIG_CMD_NAND)
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_stage(6, "NAND init start");
++#endif
+ 	puts("NAND:  ");
+ 	nand_init();		/* go init the NAND */
++#ifdef CONFIG_DORADO_BOOT_LOG
++	/* v10: this is the active board_init_r (arch/arm/lib/board.c).  The v5
++	 * hook was only added to the unused common/board_r.c initr_nand(), so
++	 * it was garbage-collected and never flushed. */
++	dorado_log_stage(7, "NAND detected");
++	dorado_log_nand_ready();
++#endif
+ #endif
+ 
+ #if defined(CONFIG_CMD_ONENAND)
+@@ -805,4 +824,3 @@
+ 
+ 	/* NOTREACHED - no way out of command loop except booting */
+ }
+-
+--- a/board/spreadtrum/udx710_4h10_recon/udx710_4h10_recon.c
++++ b/board/spreadtrum/udx710_4h10_recon/udx710_4h10_recon.c
+@@ -18,6 +18,9 @@
+ #include "otp_helper.h"
+ #include "../../../common/dloader/dl_ubi.h"
+ #include "../../../drivers/mtd/ubi/ubi.h"
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ extern struct ubi_selected_dev cur_ubi;
+ extern int fdl_ubi_volume_autoresize(struct ubi_device *,int);
+ 
+@@ -48,6 +51,9 @@
+ extern void enable_ext_reset_mode(void);
+ int board_init(void)
+ {
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_stage(4, "board initialization");
++#endif
+ 	setup_chipram_env();
+ #ifndef CONFIG_FPGA
+ 	gd->bd->bi_boot_params = PHYS_SDRAM_1 + 0x100;
+@@ -71,6 +77,9 @@
+ 	thm_overheate_en();
+ 	enable_ext_reset_mode();
+ 	ANA_REG_BIC(ANA_REG_GLB_MIXED_CTRL, BIT_XOSC32K_CTL);
++#endif
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_stage(5, "board initialization done");
+ #endif
+ 	return 0;
+ }
+--- a/common/board_r.c
++++ b/common/board_r.c
+@@ -11,6 +11,9 @@
+  */
+ 
+ #include <common.h>
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ /* TODO: can we just include all these headers whether needed or not? */
+ #if defined(CONFIG_CMD_BEDBUG)
+ #include <bedbug/type.h>
+@@ -386,8 +389,15 @@
+ /* go init the NAND */
+ static int initr_nand(void)
+ {
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_stage(6, "NAND init start");
++#endif
+ 	puts("NAND:  ");
+ 	nand_init();
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_stage(7, "NAND detected");
++	dorado_log_nand_ready();
++#endif
+ 	return 0;
+ }
+ #endif
+--- a/common/console.c
++++ b/common/console.c
+@@ -14,6 +14,9 @@
+ #include <stdio_dev.h>
+ #include <exports.h>
+ #include <environment.h>
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -500,6 +503,10 @@
+ 	}
+ #endif
+ 
++#ifdef CONFIG_DORADO_BOOT_LOG
++	dorado_log_puts(s);
++#endif
++
+ #ifdef CONFIG_SILENT_CONSOLE
+ 	if (gd->flags & GD_FLG_SILENT)
+ 		return;
+--- a/common/loader/sy108/Makefile
++++ b/common/loader/sy108/Makefile
+@@ -1,2 +1,3 @@
+ obj-y += native.o boot-policy.o capsule.o boot-hardware.o adi.o rtc-stage.o
++obj-$(CONFIG_DORADO_BOOT_LOG) += dorado-log.o
+ ccflags-y += -std=gnu11 -DUDX_UBOOT
+--- a/common/loader/sy108/boot-policy.c
++++ b/common/loader/sy108/boot-policy.c
+@@ -55,11 +55,18 @@
+   return mode==2&&stage==0xb65a?UDX_BOOT_CHOICE_OPENWRT:UDX_BOOT_CHOICE_RECOVERY;
+  if(state!=UDX_UPGRADE_READY)return UDX_BOOT_CHOICE_RECOVERY;
+  if(mode==0){
+-  /* Retained production attempt stages are evidence of failure even when
+-   * original firmware has already consumed the watchdog reason. Unknown
+-   * or erased RTC contents still allow an accepted system to cold start. */
++  /* A READY system whose last recorded stage is a verified handoff can
++   * cold start after power loss. The PMIC WDT reset-raw bit is sticky and
++   * is also observed on ordinary boots, so it must not veto these stages.
++   * A real watchdog reset arrives as mode 8/9 and still goes to Recovery
++   * below. U-Boot overwrites the stage with IMAGE_ENTRY before launching,
++   * so the verified stage is consumed by the attempt and cannot become an
++   * unbounded retry token. Keep the old conservative gate for every other
++   * (attempt/intermediate/erased) stage. */
++  if(stage==0xbe5a||stage==0xb65a)return UDX_BOOT_CHOICE_OPENWRT;
++  /* Retained intermediate attempt stages are evidence of a failed start. */
+   unsigned attempt=(stage&0xf1ffu)==0xb05au;
+-  return watchdog_pending||(attempt&&stage!=0xbe5a&&stage!=0xb65a)?
++  return watchdog_pending||attempt?
+    UDX_BOOT_CHOICE_RECOVERY:UDX_BOOT_CHOICE_OPENWRT;
+  }
+  if(mode!=2)return UDX_BOOT_CHOICE_RECOVERY;
+--- /dev/null
++++ b/common/loader/sy108/dorado-log.c
+@@ -0,0 +1,434 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Dorado / SY108 boot diagnostics.
++ *
++ * Three storage layers:
++ *  1. ANA RTC reserved register (0x350): magic + fine startup stage.
++ *     The PMIC RTC stage register (ADI 0x250) is owned by the boot policy
++ *     and is intentionally never touched here.
++ *  2. 320 KiB RAM ring at the DTS-reserved logbuffer@92400000.  Every
++ *     puts() line (and therefore printf()) is captured here with a
++ *     monotonic timestamp.
++ *  3. Two 256 KiB raw-NAND slots at uboot-partition offsets 0xC0000 and
++ *     0x100000.  A complete CRC-protected snapshot is written to the
++ *     older slot, preserving the previous snapshot.
++ *
++ * The staging buffer uses CONFIG_SYS_LOAD_ADDR (0x90000000), which is not
++ * used by the native boot path (it uses UDX_IMAGE_CACHE/DEST/FDT/INITRD).
++ */
++#include <common.h>
++#include <asm/global_data.h>
++#include <nand.h>
++#include <linux/types.h>
++#include <watchdog.h>
++#include "adi.h"
++
++DECLARE_GLOBAL_DATA_PTR;
++
++extern nand_info_t *_get_cur_nand(void);
++extern uint32_t udx_crc32(const void *, size_t);
++
++#define DORADO_LOG_STATE_ADDR		0x92400000UL
++#define DORADO_LOG_AREA_SIZE		0x00050000UL
++#define DORADO_LOG_HEAD_RESERVE		0x200UL
++#define DORADO_LOG_RING_ADDR		(DORADO_LOG_STATE_ADDR + DORADO_LOG_HEAD_RESERVE)
++#define DORADO_LOG_RING_SIZE		(DORADO_LOG_AREA_SIZE - DORADO_LOG_HEAD_RESERVE)
++
++#define DORADO_LOG_STAGING_ADDR		0x90000000UL
++#define DORADO_LOG_SLOT_SIZE		0x00040000UL
++#define DORADO_LOG_SLOT0_ABS		0x00100000UL
++#define DORADO_LOG_SLOT1_ABS		0x00140000UL
++#define DORADO_LOG_RECORD_MAGIC		"DORADOLOG"
++#define DORADO_LOG_RECORD_VERSION	1U
++#define DORADO_LOG_RECORD_HDR		512U
++#define DORADO_LOG_MAX_PAYLOAD		(DORADO_LOG_SLOT_SIZE - DORADO_LOG_RECORD_HDR)
++
++#define DORADO_LOG_STATE_MAGIC		0x444F5241U /* DORA */
++#define DORADO_RTC_MAGIC		0xD000U
++#define DORADO_RTC_STAGE_MASK		0x0FFFU
++/* SC2730 ANA global reserved RTC register: 0x63a20000 + 0x1800 + 0x350. */
++#define DORADO_RTC_PROGRESS_REG	0x1B50U
++
++struct dorado_log_state {
++	u32 magic;
++	u32 version;
++	u32 ring_size;
++	u32 head;
++	u32 used;
++	u32 wrapped;
++	u32 at_line_start;
++	u32 rtc_ready;
++	u32 boot_id;
++	u32 sequence;
++	u32 stage;
++	s32 error;
++	u32 boot_target;
++	u16 rtc_progress_prev;
++	u16 rtc_progress;
++	u16 rtc_stage;
++	u16 por_source;
++	u16 por_monitor;
++	u16 rtc_reset;
++	u16 sys108_mode;
++	u16 sys108_pending;
++	u32 last_write_result;
++	u32 busy;
++	u32 storage_ready;
++	u64 start_tick;
++	u32 tick_div;
++	u32 reserved[16];
++};
++
++struct dorado_log_record {
++	u8 magic[10];
++	u16 version;
++	u16 header_size;
++	u32 boot_id;
++	u32 sequence;
++	u32 stage;
++	s32 error;
++	u32 reset_reason;
++	u16 rtc_status;
++	u16 rtc_progress;
++	u32 boot_target;
++	u32 log_length;
++	u32 crc32;
++	u16 por_monitor;
++	u16 rtc_reset;
++	u16 previous_progress;
++	u16 flags;
++	u32 mode;
++	u32 pending;
++	u8 reserved[DORADO_LOG_RECORD_HDR - 66];
++} __attribute__((packed));
++
++struct dorado_log_state *dorado_state(void)
++{
++	return (struct dorado_log_state *)DORADO_LOG_STATE_ADDR;
++}
++
++static u64 dorado_ticks(void)
++{
++	u64 value, level;
++
++	asm volatile("mrs %0,CurrentEL" : "=r"(level));
++	if (level >= 8)
++		asm volatile("isb; mrs %0,cntpct_el0" : "=r"(value));
++	else
++		asm volatile("isb; mrs %0,cntvct_el0" : "=r"(value));
++	return value;
++}
++
++void dorado_log_init(void)
++{
++	struct dorado_log_state *st = dorado_state();
++	u64 freq;
++
++	if (st->magic == DORADO_LOG_STATE_MAGIC &&
++	    st->version == DORADO_LOG_RECORD_VERSION)
++		return;
++
++	memset(st, 0, sizeof(*st));
++	st->magic = DORADO_LOG_STATE_MAGIC;
++	st->version = DORADO_LOG_RECORD_VERSION;
++	st->ring_size = DORADO_LOG_RING_SIZE;
++	st->at_line_start = 1;
++	asm volatile("mrs %0,cntfrq_el0" : "=r"(freq));
++	if (!freq)
++		freq = 24000000ULL;
++	st->tick_div = (u32)(freq / 1000ULL);
++	if (!st->tick_div)
++		st->tick_div = 24000U;
++	st->start_tick = dorado_ticks();
++	st->rtc_progress = 0;
++	st->rtc_progress_prev = 0;
++	st->boot_target = 0;
++}
++
++void dorado_log_boot_begin(void)
++{
++	/*
++	 * RAM may survive a warm reset.  A new U-Boot execution always starts
++	 * a new log; the persistent NAND slots supply the previous boot ID.
++	 */
++	memset(dorado_state(), 0, sizeof(struct dorado_log_state));
++	dorado_log_init();
++}
++
++static u32 dorado_tick_ms(struct dorado_log_state *st)
++{
++	u64 now = dorado_ticks();
++
++	if (now < st->start_tick)
++		return 0;
++	return (u32)((now - st->start_tick) / st->tick_div);
++}
++
++static void dorado_ring_put(struct dorado_log_state *st, const char *buf, u32 n)
++{
++	u32 i, pos;
++	u8 *ring = (u8 *)DORADO_LOG_RING_ADDR;
++
++	if (!n)
++		return;
++	if (n >= st->ring_size) {
++		buf += n - st->ring_size;
++		n = st->ring_size;
++		st->head = 0;
++		st->used = st->ring_size;
++		st->wrapped = 1;
++	}
++	for (i = 0; i < n; i++) {
++		pos = st->head;
++		ring[pos] = (u8)buf[i];
++		st->head = (st->head + 1) % st->ring_size;
++		if (st->used < st->ring_size)
++			st->used++;
++		else
++			st->wrapped = 1;
++	}
++}
++
++static void dorado_text(struct dorado_log_state *st, const char *s)
++{
++	char prefix[16];
++	u32 len;
++
++	if (!s || !*s)
++		return;
++	while (*s) {
++		if (st->at_line_start && *s != '\n' && *s != '\r') {
++			len = (u32)snprintf(prefix, sizeof(prefix), "[%08u] ",
++					    dorado_tick_ms(st));
++			dorado_ring_put(st, prefix, len);
++			st->at_line_start = 0;
++		}
++		dorado_ring_put(st, s, 1);
++		if (*s == '\n' || *s == '\r')
++			st->at_line_start = 1;
++		s++;
++	}
++}
++
++void dorado_log_puts(const char *s)
++{
++	struct dorado_log_state *st;
++
++	if (!s)
++		return;
++	st = dorado_state();
++	if (st->busy)
++		return;
++	dorado_log_init();
++	dorado_text(st, s);
++}
++
++void dorado_log_rtc_begin(void)
++{
++	struct dorado_log_state *st = dorado_state();
++	u16 prev;
++	int ret;
++
++	dorado_log_init();
++	ret = udx_adi_read(DORADO_RTC_PROGRESS_REG, &prev);
++	if (!ret && (prev & 0xF000U) == DORADO_RTC_MAGIC)
++		st->rtc_progress_prev = prev & DORADO_RTC_STAGE_MASK;
++	else
++		st->rtc_progress_prev = 0;
++	st->rtc_ready = 1;
++	if (!udx_adi_write(DORADO_RTC_PROGRESS_REG, DORADO_RTC_MAGIC | 1U))
++		st->rtc_progress = 1;
++}
++
++static void dorado_rtc_stage(struct dorado_log_state *st, u32 stage)
++{
++	if (!st->rtc_ready)
++		return;
++	if (!udx_adi_write(DORADO_RTC_PROGRESS_REG,
++			   DORADO_RTC_MAGIC | (stage & DORADO_RTC_STAGE_MASK)))
++		st->rtc_progress = (u16)stage;
++}
++
++void dorado_log_stage(unsigned int stage, const char *label)
++{
++	struct dorado_log_state *st = dorado_state();
++	char line[192];
++
++	dorado_log_init();
++	st->stage = stage;
++	dorado_rtc_stage(st, stage);
++	snprintf(line, sizeof(line), "DORADO STAGE %02u: %s\n", stage,
++		 label ? label : "");
++	dorado_text(st, line);
++}
++
++void dorado_log_set_error(int error)
++{
++	struct dorado_log_state *st = dorado_state();
++	char line[96];
++
++	dorado_log_init();
++	st->error = error;
++	snprintf(line, sizeof(line), "DORADO ERROR: %d\n", error);
++	dorado_text(st, line);
++}
++
++void dorado_log_set_target(unsigned int target)
++{
++	struct dorado_log_state *st = dorado_state();
++	char line[128];
++
++	dorado_log_init();
++	st->boot_target = target;
++	snprintf(line, sizeof(line), "DORADO TARGET: %s (%u)\n",
++		 target == 2 ? "main" : target == 1 ? "recovery" : "unknown",
++		 target);
++	dorado_text(st, line);
++}
++
++static void dorado_sync_gd(struct dorado_log_state *st)
++{
++	if (!gd)
++		return;
++	st->rtc_stage = gd->arch.sy108_stage;
++	st->por_source = gd->arch.sy108_por_source;
++	st->por_monitor = gd->arch.sy108_por_monitor;
++	st->rtc_reset = gd->arch.sy108_rtc_reset;
++	st->sys108_mode = (u16)gd->arch.sy108_mode;
++	st->sys108_pending = gd->arch.sy108_pending;
++	if (gd->arch.sy108_error && !st->error)
++		st->error = gd->arch.sy108_error;
++}
++
++static u32 dorado_prev_boot_id(struct dorado_log_state *st)
++{
++	struct dorado_log_record *rec;
++	u8 hdr[DORADO_LOG_RECORD_HDR];
++	nand_info_t *nand = _get_cur_nand();
++	size_t size = sizeof(hdr);
++	loff_t off;
++	u32 best = 0;
++	int slot;
++
++	if (!nand)
++		return 0;
++	for (slot = 0; slot < 2; slot++) {
++		off = slot ? DORADO_LOG_SLOT1_ABS : DORADO_LOG_SLOT0_ABS;
++		size = sizeof(hdr);
++		if (nand_read_skip_bad(nand, off, &size, NULL, DORADO_LOG_SLOT_SIZE,
++				       hdr))
++			continue;
++		rec = (struct dorado_log_record *)hdr;
++		if (memcmp(rec->magic, DORADO_LOG_RECORD_MAGIC, 10) ||
++		    rec->version != DORADO_LOG_RECORD_VERSION ||
++		    rec->header_size != DORADO_LOG_RECORD_HDR)
++			continue;
++		if (rec->boot_id > best)
++			best = rec->boot_id;
++	}
++	return best;
++}
++
++static void dorado_copy_latest(struct dorado_log_state *st, u8 *dst, u32 n)
++{
++	u8 *ring = (u8 *)DORADO_LOG_RING_ADDR;
++	u32 start, first, i;
++
++	if (!n)
++		return;
++	start = (st->head + st->ring_size - n) % st->ring_size;
++	first = st->ring_size - start;
++	if (first > n)
++		first = n;
++	for (i = 0; i < first; i++)
++		dst[i] = ring[start + i];
++	for (i = first; i < n; i++)
++		dst[i] = ring[i - first];
++}
++
++void dorado_log_flush(const char *reason)
++{
++	struct dorado_log_state *st = dorado_state();
++	struct dorado_log_record *rec;
++	u8 *dst = (u8 *)DORADO_LOG_STAGING_ADDR;
++	nand_erase_options_t opts;
++	nand_info_t *nand;
++	size_t len = DORADO_LOG_SLOT_SIZE;
++	u32 n, crc;
++	loff_t off;
++	int slot, ret;
++	char line[128];
++
++	if (!st->magic || !st->storage_ready || st->busy)
++		return;
++	if (!_get_cur_nand())
++		return;
++
++	st->busy = 1;
++	if (reason) {
++		snprintf(line, sizeof(line), "DORADO FLUSH: %s\n", reason);
++		dorado_text(st, line);
++	}
++	dorado_sync_gd(st);
++	if (!st->boot_id)
++		st->boot_id = dorado_prev_boot_id(st) + 1;
++	st->sequence++;
++	n = st->used < DORADO_LOG_MAX_PAYLOAD ? st->used : DORADO_LOG_MAX_PAYLOAD;
++
++	memset(dst, 0, DORADO_LOG_SLOT_SIZE);
++	rec = (struct dorado_log_record *)dst;
++	memcpy(rec->magic, DORADO_LOG_RECORD_MAGIC, 10);
++	rec->version = DORADO_LOG_RECORD_VERSION;
++	rec->header_size = DORADO_LOG_RECORD_HDR;
++	rec->boot_id = st->boot_id;
++	rec->sequence = st->sequence;
++	rec->stage = st->stage;
++	rec->error = st->error;
++	rec->reset_reason = st->por_source;
++	rec->rtc_status = st->rtc_stage;
++	rec->rtc_progress = st->rtc_progress;
++	rec->boot_target = st->boot_target;
++	rec->log_length = n;
++	rec->por_monitor = st->por_monitor;
++	rec->rtc_reset = st->rtc_reset;
++	rec->previous_progress = st->rtc_progress_prev;
++	rec->flags = st->por_source ? 1U : 0U;
++	rec->mode = st->sys108_mode;
++	rec->pending = st->sys108_pending;
++	dorado_copy_latest(st, dst + DORADO_LOG_RECORD_HDR, n);
++	rec->crc32 = 0;
++	crc = udx_crc32(dst, DORADO_LOG_RECORD_HDR + n);
++	rec->crc32 = crc;
++
++	slot = (int)(st->sequence & 1U);
++	off = slot ? DORADO_LOG_SLOT1_ABS : DORADO_LOG_SLOT0_ABS;
++	nand = _get_cur_nand();
++	memset(&opts, 0, sizeof(opts));
++	opts.offset = off;
++	opts.length = DORADO_LOG_SLOT_SIZE;
++	opts.quiet = 1;
++	opts.spread = 0;
++	opts.lim = DORADO_LOG_SLOT_SIZE;
++	ret = nand_erase_opts(nand, &opts);
++	if (!ret) {
++		WATCHDOG_RESET();
++		flush_dcache_range((unsigned long)dst,
++				   (unsigned long)dst + DORADO_LOG_SLOT_SIZE);
++		len = DORADO_LOG_SLOT_SIZE;
++		ret = nand_write_skip_bad(nand, off, &len, NULL,
++					  DORADO_LOG_SLOT_SIZE, dst, 0);
++		WATCHDOG_RESET();
++	}
++	st->last_write_result = (u32)ret;
++	st->busy = 0;
++}
++
++void dorado_log_nand_ready(void)
++{
++	struct dorado_log_state *st = dorado_state();
++
++	dorado_log_init();
++	dorado_sync_gd(st);
++	st->storage_ready = 1;
++	dorado_log_flush("nand-ready");
++}
+--- a/common/loader/sy108/native.c
++++ b/common/loader/sy108/native.c
+@@ -11,6 +11,9 @@
+ #include <image.h>
+ #include "capsule.h"
+ #include "boot-hardware.h"
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ extern void modem_entry(void);
+@@ -48,6 +51,17 @@
+  if (!ret) ret = stage(UDX_RTC_ENTRY_GUARD);
+  if (!ret) ret = udx_adi_boot_retention_reason();
+  gd->arch.sy108_error = ret;
++#ifdef CONFIG_DORADO_BOOT_LOG
++ /*
++  * v3: leave the early PMIC watchdog arming completely untouched by the
++  * diagnostic layer.  Only after the watchdog and the original retentions
++  * have been handled do we initialize the RAM logger.  The reserved RTC
++  * progress register is intentionally not touched in v3.
++  */
++ dorado_log_boot_begin();
++ dorado_log_stage(1, "post-watchdog early init");
++ if (ret) dorado_log_set_error(ret);
++#endif
+  return 0; /* Console initialization must remain available for diagnosis. */
+ }
+ 
+@@ -73,6 +87,10 @@
+ static void __attribute__((noreturn)) failed(int error)
+ {
+  printf("SY108 boot failed: %d; Recovery retained; PMIC deadline remains active\n", error);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_set_error(error);
++ dorado_log_flush("failed");
++#endif
+  (void)stage(UDX_RTC_RECOVERY_READY);
+  /* The original reset helper shortens the existing PMIC deadline. */
+  reboot_devices(CMD_RECOVERY_MODE);
+@@ -175,6 +193,9 @@
+  char args[UDX_BOOTARGS_MAX];
+  void *dt=(void *)UDX_FDT_ADDRESS;
+  int node, ret;
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(11, "misc read");
++#endif
+  if (!gd->arch.sy108_valid || gd->arch.sy108_error) failed(-EIO);
+  if (maintenance) {
+   if (udx_boot_watchdog_start() || stage(UDX_RTC_ENTRY_GUARD) ||
+@@ -188,15 +209,40 @@
+  printf("SY108 native boot: target=%s previous=%04x mode=%u wdt=%u misc=%u\n",
+         target==UDX_BOOT_CHOICE_OPENWRT?"openwrt":"recovery",gd->arch.sy108_stage,
+         gd->arch.sy108_mode,gd->arch.sy108_pending,state);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_set_target(target);
++ dorado_log_stage(12, "boot target selected");
++ dorado_log_flush("target-selected");
++#endif
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(13, "read capsule");
++#endif
+  if ((ret=read_capsule(target,&parts))) failed(ret);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(13, "capsule read done");
++ dorado_log_flush("capsule-read");
++#endif
+  if (target_ok((void *)parts.dtb,target)) failed(-EINVAL);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(14, "verify image");
++#endif
+  /* Check destinations before copying the DTB and initrd. */
+  if (layout_ok(parts.dtb, &parts)) failed(-ERANGE);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(14, "image layout verified");
++#endif
+  if (parts.dtb_size > 0xf0000 || fdt_open_into(parts.dtb,dt,0x100000)) failed(-EFBIG);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(15, "parse DTB");
++#endif
+  memcpy((void *)UDX_INITRD_ADDRESS,parts.ramdisk,parts.ramdisk_size);
+  memcpy(raw_header,(void *)(UDX_IMAGE_CACHE+512),2048);
+  boot_img_buffer=UDX_IMAGE_CACHE;
+  setenv("bootmode",target==UDX_BOOT_CHOICE_OPENWRT?"normal":"recovery");
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(17, "ramdisk/DTB loaded");
++ dorado_log_flush("images-staged");
++#endif
+  if (target==UDX_BOOT_CHOICE_OPENWRT) {
+   for (const boot_image_required_t *p=s_boot_image_table;p->partition;p++)
+    if (!_boot_load_required_image(*p)) failed(-EIO);
+@@ -204,6 +250,9 @@
+  fdt_fixup_all(dt);
+  /* Board fixups can change RAM and reserved-memory ranges. */
+  if (layout_ok(dt, &parts)) failed(-ERANGE);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(16, "memory layout after fixup");
++#endif
+  node=fdt_path_offset(dt,"/chosen");
+  if (target==UDX_BOOT_CHOICE_OPENWRT) {
+   int size;
+@@ -213,8 +262,20 @@
+  }
+  if (fdt_initrd_norsvmem(dt,UDX_INITRD_ADDRESS,UDX_INITRD_ADDRESS+parts.ramdisk_size,1)) failed(-EINVAL);
+  if (udx_capsule_decode(&parts,(void *)UDX_IMAGE_DESTINATION,UDX_IMAGE_LIMIT,gunzip)) failed(-EBADMSG);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(18, "kernel decompressed");
++ dorado_log_flush("decoded");
++#endif
+  if (target==UDX_BOOT_CHOICE_OPENWRT) modem_entry();
+  usb_driver_exit();
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(19, "prepare handoff");
++ dorado_log_flush("handoff");
++#endif
+  if (stage(UDX_RTC_IMAGE_ENTRY)) failed(-EIO);
++#ifdef CONFIG_DORADO_BOOT_LOG
++ dorado_log_stage(20, "Linux jump");
++ dorado_log_flush("jump");
++#endif
+  sy108_linux_jump(dt,UDX_IMAGE_DESTINATION);
+ }
+--- a/common/sprd_common_rw.c
++++ b/common/sprd_common_rw.c
+@@ -10,6 +10,9 @@
+ #include <jffs2/load_kernel.h>
+ #include <linux/mtd/partitions.h>
+ #include <nand.h>
++#ifdef CONFIG_DORADO_BOOT_LOG
++#include <dorado_log.h>
++#endif
+ extern nand_info_t *_get_cur_nand(void);
+ #include <ubi_uboot.h>
+ #include <dl_ubi.h>
+@@ -957,19 +960,42 @@
+ 
+ 	if(!initialized){
+ 		//init mtd & ubi devices
++#ifdef CONFIG_DORADO_BOOT_LOG
++		dorado_log_stage(8, "MTD partitions init");
++#endif
+ 		ret = mtdparts_init();
+ 		if(ret){
+ 			printf("mtdparts init error...\n");
++#ifdef CONFIG_DORADO_BOOT_LOG
++			dorado_log_set_error(ret);
++			dorado_log_flush("mtdparts-failed");
++#endif
+ 			return -1;
+ 		}
+ 		printf("ubi init start\n");
++#ifdef CONFIG_DORADO_BOOT_LOG
++		dorado_log_stage(9, "UBI init and attach");
++#endif
+ 		ret = ubi_init();
+ 		if(ret){
+ 			printf("ubi init error...\n");
++#ifdef CONFIG_DORADO_BOOT_LOG
++			dorado_log_set_error(ret);
++			dorado_log_flush("ubi-init-failed");
++#endif
+ 			return -1;
+ 		}
+ 		//ubi attach mtd dev, and get the new ubi dev num
+ 		dev_num = _boot_ubi_attach_mtd(UBIPAC_PART);
++#ifdef CONFIG_DORADO_BOOT_LOG
++		if (dev_num < 0) {
++			dorado_log_set_error(dev_num);
++			dorado_log_flush("ubi-attach-failed");
++		} else {
++			dorado_log_stage(10, "UBI attach done");
++			dorado_log_flush("ubi-ready");
++		}
++#endif
+ 		initialized = 1;
+ 	}
+ 
+@@ -1253,4 +1279,3 @@
+ }
+ 
+ #endif
+-
+--- a/include/configs/udx710_4h10_recon.h
++++ b/include/configs/udx710_4h10_recon.h
+@@ -12,6 +12,8 @@
+ 
+ #define CONFIG_SY108_OEM_BOOT /* OEM image-header conventions only. */
+ #define CONFIG_SY108_NATIVE_BOOT
++/* Production build: CONFIG_DORADO_BOOT_LOG intentionally not defined. */
++/* v10: restore sy108_boot_early; v5 skipped it, so sy108_valid was 0. */
+ #define CONFIG_PMIC_CHIP_ID
+ #define CONFIG_BAND_DETECT
+ #define CONFIG_KERNEL_BOOT_CP
+@@ -280,7 +282,7 @@
+ #define UBIPAC_PART  "ubipac"
+ #define UBI_ATTACH_INFO "ubi.mtd=ubipac"
+ #define MTDIDS_DEFAULT "nand0=sprd-nand"
+-#define MTDPARTS_DEFAULT "mtdparts=sprd-nand:256k(splloader),1280k(uboot),768k(sml),128k(trustos),1280k(ubootbak),768k(smlbak),128k(trustosbak),-(ubipac)"
++#define MTDPARTS_DEFAULT "mtdparts=sprd-nand:256k(splloader),1280k(uboot),768k(sml),1024k(trustos),1280k(ubootbak),768k(smlbak),1024k(trustosbak),-(ubipac)"
+ 
+ /* NAND */
+ #define CONFIG_SYS_MAX_NAND_DEVICE	1
+--- /dev/null
++++ b/include/dorado_log.h
+@@ -0,0 +1,25 @@
++#ifndef __DORADO_LOG_H
++#define __DORADO_LOG_H
++
++/*
++ * Dorado/SY108 boot diagnostics.
++ *
++ * The persistent log uses the last 512 KiB of the uboot MTD partition,
++ * starting at 0xC0000.  The SPL only reads the first 0xC0000 bytes
++ * (envelope.py READ_LIMIT), so the bootloader image and its signature
++ * do not overlap this area.
++ */
++
++#ifdef CONFIG_DORADO_BOOT_LOG
++void dorado_log_init(void);
++void dorado_log_boot_begin(void);
++void dorado_log_puts(const char *s);
++void dorado_log_rtc_begin(void);
++void dorado_log_stage(unsigned int stage, const char *label);
++void dorado_log_set_error(int error);
++void dorado_log_set_target(unsigned int target);
++void dorado_log_nand_ready(void);
++void dorado_log_flush(const char *reason);
++#endif
++
++#endif

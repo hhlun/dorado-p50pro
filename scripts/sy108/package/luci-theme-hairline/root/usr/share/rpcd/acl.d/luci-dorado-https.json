@@ -1,0 +1,9 @@
+{
+	"luci-dorado-https": {
+		"description": "Download the web server certificate (public part only)",
+		"read": {
+			"cgi-io": [ "download" ],
+			"file": { "/etc/uhttpd.crt": [ "read" ] }
+		}
+	}
+}

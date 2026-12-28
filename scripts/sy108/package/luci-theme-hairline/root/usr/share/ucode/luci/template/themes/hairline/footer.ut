@@ -1,0 +1,10 @@
+{#
+ luci-theme-hairline 1.0
+ Licensed to the public under the Apache License 2.0.
+-#}
+{% if (!blank_page): %}
+</main>
+<script>L.require('menu-hairline');</script>
+{% endif %}
+</body>
+</html>

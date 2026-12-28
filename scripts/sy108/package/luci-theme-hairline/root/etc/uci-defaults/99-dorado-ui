@@ -1,0 +1,11 @@
+#!/bin/sh
+# 注册并启用 Hairline 主题。新界面页面依赖它的样式,所以固件更新后总是设为当前主题。
+uci -q batch <<-EOF
+	set luci.themes.Hairline=/luci-static/hairline
+	set luci.main.mediaurlbase=/luci-static/hairline
+	commit luci
+	set uhttpd.defaults.days=3650
+	commit uhttpd
+EOF
+rm -f /tmp/luci-indexcache*
+exit 0

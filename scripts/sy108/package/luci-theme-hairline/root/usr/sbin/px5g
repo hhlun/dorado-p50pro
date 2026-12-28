@@ -1,0 +1,59 @@
+#!/usr/bin/python3 -I
+# 生成自签证书,给 /etc/init.d/uhttpd 用。固件没有带 px5g / openssl 命令,这里直接调用系统的 libcrypto。
+# 参数与 px5g selfsigned 相同;另外把本机地址写进证书,导入电脑后用 IP 打开也能通过校验。
+# 任何一步失败都不留下文件:证书是坏的时候 uhttpd 会整个退出,连 HTTP 也打不开。
+import ctypes as C, os, subprocess, sys
+
+def main(a):
+    if a[:1] != ['selfsigned']: raise SystemExit('用法: px5g selfsigned -der -days N -newkey ec -pkeyopt ec_paramgen_curve:P-256 -keyout 文件 -out 文件 -subj /CN=名字 [-addext 扩展]')
+    o = {'-days': '397', '-subj': '/CN=ImmortalWrt', '-pkeyopt': 'ec_paramgen_curve:P-256'}; ext = {'basicConstraints': 'critical,CA:FALSE', 'keyUsage': 'critical,digitalSignature'}
+    it = iter(a[1:])
+    for k in it:
+        if k == '-der': continue
+        v = next(it)
+        if k == '-addext': n, v = v.split('=', 1); ext[n] = v
+        else: o[k] = v
+    san = [x for x in ext.get('subjectAltName', '').split(',') if x]
+    host, ips = uci('system.@system[0].hostname'), uci('network.usbmgmt.ipaddr')
+    san += [f'DNS:{h}' for h in host[:1] + [x + '.lan' for x in host[:1]]] + [f'IP:{i.split("/")[0]}' for i in ips]
+    ext['subjectAltName'] = ','.join(dict.fromkeys(san))
+    key, crt = make(int(o['-days']), o['-subj'], o['-pkeyopt'].split(':')[-1], ext)
+    try: write(o['-keyout'], key); write(o['-out'], crt)
+    except BaseException:
+        for f in (o['-keyout'], o['-out']):
+            try: os.unlink(f)
+            except OSError: pass
+        raise
+
+def uci(path):
+    try: return subprocess.run(['/sbin/uci', '-q', 'get', path], capture_output=True, text=True, timeout=5).stdout.split()
+    except Exception: return []
+
+def write(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
+
+def make(days, subj, curve, ext):
+    L, P, I, S = C.CDLL('libcrypto.so.3'), C.c_void_p, C.c_int, C.c_char_p
+    def call(name, ret, types, *args):
+        f = getattr(L, name); f.restype = ret; f.argtypes = types; r = f(*args)
+        if not r or (ret is I and r < 0): raise SystemExit('px5g: ' + name + ' 失败')
+        return r
+    key = call('EVP_PKEY_Q_keygen', P, [P, S, S, S], None, None, b'EC', curve.encode())
+    x = call('X509_new', P, []); call('X509_set_version', I, [P, C.c_long], x, 2)
+    sn = call('BN_bin2bn', P, [S, I, P], bytes([os.urandom(1)[0] & 127 | 64]) + os.urandom(15), 16, None)
+    call('BN_to_ASN1_INTEGER', P, [P, P], sn, call('X509_get_serialNumber', P, [P], x))
+    # 开始时间往前放一天:没联网时设备的钟可能不准
+    call('X509_gmtime_adj', P, [P, C.c_long], call('X509_getm_notBefore', P, [P], x), -86400)
+    call('X509_time_adj_ex', P, [P, I, C.c_long, P], call('X509_getm_notAfter', P, [P], x), days, 0, None)
+    n = call('X509_get_subject_name', P, [P], x)
+    for kv in subj.split('/'):
+        if '=' in kv: k, v = kv.split('=', 1); call('X509_NAME_add_entry_by_txt', I, [P, S, I, S, I, I, I], n, k.encode(), 0x1001, v.encode(), -1, -1, 0)
+    call('X509_set_issuer_name', I, [P, P], x, n); call('X509_set_pubkey', I, [P, P], x, key)
+    for k, v in ext.items():
+        e = call('X509V3_EXT_conf_nid', P, [P, P, I, S], None, None, call('OBJ_txt2nid', I, [S], k.encode()), v.encode()); call('X509_add_ext', I, [P, P, I], x, e, -1)
+    call('X509_sign', I, [P, P, P], x, key, call('EVP_sha256', P, []))
+    def der(name, obj): p = P(); return C.string_at(p, n) if (n := call(name, I, [P, C.POINTER(P)], obj, C.byref(p))) else b''
+    return der('i2d_PrivateKey', key), der('i2d_X509', x)
+
+main(sys.argv[1:])

@@ -1,0 +1,513 @@
+{
+	"admin/status": {
+		"title": "状态",
+		"order": 10
+	},
+	"admin/system": {
+		"title": "系统",
+		"order": 20
+	},
+	"admin/udx": {
+		"title": "Dorado",
+		"order": 35
+	},
+	"admin/network": {
+		"title": "网络",
+		"order": 60
+	},
+	"admin/status/overview": {
+		"title": "概览",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "hl/overview"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-status-index"
+			]
+		}
+	},
+	"admin/status/realtime": {
+		"title": "实时信息",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "hl/realtime"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-status-realtime"
+			]
+		}
+	},
+	"admin/status/syslog": {
+		"title": "日志",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "hl/syslog"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-status-logs"
+			]
+		}
+	},
+	"admin/status/logs": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/syslog"
+		}
+	},
+	"admin/status/logs/syslog": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/syslog"
+		}
+	},
+	"admin/status/logs/dmesg": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/syslog"
+		}
+	},
+	"admin/status/realtime/load": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/realtime"
+		}
+	},
+	"admin/status/realtime/bandwidth": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/realtime"
+		}
+	},
+	"admin/status/realtime/connections": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/realtime"
+		}
+	},
+	"admin/status/processes": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/status/realtime"
+		}
+	},
+	"admin/status/routes": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/advanced"
+		}
+	},
+	"admin/status/routesj": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/advanced"
+		}
+	},
+	"admin/status/nftables": {
+		"title": "",
+		"depends": {
+			"acl": [
+				"luci-mod-status-firewall"
+			],
+			"fs": {
+				"/usr/sbin/nft": "executable"
+			}
+		}
+	},
+	"admin/system/system": {
+		"title": "系统",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "hl/system"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-system-config"
+			]
+		}
+	},
+	"admin/system/admin": {
+		"title": "管理权",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "hl/admin"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-system-config"
+			]
+		}
+	},
+	"admin/system/maintenance": {
+		"title": "系统维护",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "hl/maintenance"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-system-flash",
+				"luci-mod-system-reboot",
+				"sy108-system"
+			]
+		}
+	},
+	"admin/system/advanced": {
+		"title": "高级",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "hl/sysadvanced"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-system-config"
+			]
+		}
+	},
+	"admin/system/admin/password": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/admin"
+		}
+	},
+	"admin/system/admin/dropbear": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/admin"
+		}
+	},
+	"admin/system/admin/sshkeys": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/admin"
+		}
+	},
+	"admin/system/admin/uhttpd": {
+		"title": "",
+		"depends": {
+			"acl": [
+				"luci-mod-system-uhttpd"
+			],
+			"fs": {
+				"/usr/sbin/uhttpd": "executable"
+			}
+		}
+	},
+	"admin/system/admin/repokeys": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/advanced"
+		}
+	},
+	"admin/system/plugins": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/advanced"
+		}
+	},
+	"admin/system/startup": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/advanced"
+		}
+	},
+	"admin/system/crontab": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/advanced"
+		}
+	},
+	"admin/system/mounts": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/system/advanced"
+		}
+	},
+	"admin/system/leds": {
+		"title": "",
+		"depends": {
+			"acl": [
+				"luci-mod-system-config"
+			],
+			"fs": {
+				"/sys/class/leds": "directory"
+			}
+		}
+	},
+	"admin/system/outline": {
+		"title": ""
+	},
+	"admin/udx/cellular": {
+		"title": "蜂窝网络",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "hl/cellular"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-udx"
+			]
+		}
+	},
+	"admin/udx/bands": {
+		"title": "频段与小区",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "hl/bands"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-udx"
+			]
+		}
+	},
+	"admin/udx/sms": {
+		"title": "短信",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "hl/sms"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-udx"
+			]
+		}
+	},
+	"admin/udx/usb": {
+		"title": "USB 连接",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "hl/usb"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-udx"
+			]
+		}
+	},
+	"admin/udx/advanced": {
+		"title": "高级",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "hl/udxadvanced"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-udx"
+			]
+		}
+	},
+	"admin/udx/overview": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/udx/cellular"
+		}
+	},
+	"admin/udx/signal": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/udx/cellular"
+		}
+	},
+	"admin/udx/at": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/udx/advanced"
+		}
+	},
+	"admin/udx/hardware": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/udx/advanced"
+		}
+	},
+	"admin/network/lan": {
+		"title": "局域网",
+		"order": 10,
+		"action": {
+			"type": "view",
+			"path": "hl/lan"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-dhcp",
+				"luci-mod-network-config"
+			]
+		}
+	},
+	"admin/network/dns": {
+		"title": "DNS",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "hl/dns"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-dns"
+			]
+		}
+	},
+	"admin/network/firewall": {
+		"title": "防火墙",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "hl/firewall"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-firewall"
+			]
+		}
+	},
+	"admin/network/network": {
+		"title": "接口",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "hl/ifaces"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-config"
+			]
+		}
+	},
+	"admin/network/diagnostics": {
+		"title": "网络诊断",
+		"order": 50,
+		"action": {
+			"type": "view",
+			"path": "hl/diagnostics"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-diagnostics"
+			]
+		}
+	},
+	"admin/network/advanced": {
+		"title": "高级",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "hl/netadvanced"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-config"
+			]
+		}
+	},
+	"admin/network/firewall/zones": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/firewall/forwards": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/firewall/rules": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/firewall/snats": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/firewall/ipsets": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/firewall/custom": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/firewall"
+		}
+	},
+	"admin/network/routes": {
+		"title": "",
+		"action": {
+			"type": "alias",
+			"path": "admin/network/advanced"
+		}
+	},
+	"admin/network/dhcp": {
+		"title": "",
+		"depends": {
+			"acl": [
+				"luci-mod-network-dhcp"
+			],
+			"uci": {
+				"dhcp": true
+			}
+		}
+	},
+	"admin/network/dns-full": {
+		"title": "",
+		"action": {
+			"type": "view",
+			"path": "network/dns"
+		},
+		"depends": {
+			"acl": [
+				"luci-mod-network-dns"
+			],
+			"uci": {
+				"dhcp": true
+			}
+		}
+	}
+}
