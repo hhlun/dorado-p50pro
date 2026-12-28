@@ -23,8 +23,8 @@
 | 现象 | 说明 |
 |---|---|
 | 中国广电卡能收短信，不能发 | 返回 `+CMS ERROR: 313`，原因未定位 |
-| Windows 上没有网卡 | v27 的 USB 编号会被 UNISOC 下载驱动占用，可在设备管理器里换回系统自带的网卡驱动 |
-| 漫游时可能连不上 | v27 在网络只提供 IPv4 时会断开，把 APN 协议改成 IPv4 可以连接 |
+| Windows 上没有网卡 | v27 的 USB 编号会被 UNISOC 下载驱动占用，可在设备管理器里换回系统自带的网卡驱动。源码已换编号，待实测 |
+| 漫游时可能连不上 | v27 在网络只提供 IPv4 时会断开，把 APN 协议改成 IPv4 可以连接。源码已修改，待实测 |
 
 ## 源码与编译
 
@@ -34,6 +34,8 @@
 | 内核补丁、软件包 | [scripts/sy108](scripts/sy108/) |
 | 网页后台 | [luci-theme-hairline](scripts/sy108/package/luci-theme-hairline/) |
 | U-Boot、FDL2 补丁 | [docs/dorado/patches](docs/dorado/patches/) |
+
+在 GitHub Actions 里手动运行「编译固件」可以编译主系统和 Recovery，步骤见 [build.yml](.github/workflows/build.yml)。自己编译的固件没有经过实机验证。
 
 ## 来源与许可
 

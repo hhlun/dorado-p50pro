@@ -2,6 +2,14 @@
 set -e
 . /usr/lib/udx-usb/gadget.sh
 
+# Settings kept across an upgrade still carry the old factory vendor ID.
+case "$(uci -q get udx-usb.main.vid)" in
+	0x18d1|0x18D1)
+		uci set udx-usb.main.vid=0x1d6b
+		uci commit udx-usb
+		;;
+esac
+
 g_load_config
 g_validate
 if ! uci -q get network.usbmgmt >/dev/null; then

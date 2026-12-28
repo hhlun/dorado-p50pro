@@ -16,8 +16,8 @@ const ERR = { NO_DEVICE: '网络设备还没有准备好', DEVICE_CLAIM_FAILED: 
 
 function view(i, all, dev, c) {
 	const n = i.interface, wan = all.find(x => x.interface === 'wan'), cfgDev = String(uci.get('network', n, 'device') || ''), dn = i.l3_device || i.device || (cfgDev[0] === '@' ? wan?.l3_device || uci.get('network', 'wan', 'device') : cfgDev) || '—', st = dev[dn]?.stats, v = { n, dev: dn };
-	const why = n === 'wan' && c.available ? cell.info(c).reason : '';
-	v.st = i.up ? 'ok' : i.autostart === false ? 'off' : i.pending && !(n === 'wan' && c.available && c.sim?.state !== 'READY') ? 'pending' : 'err';
+	const ci = n === 'wan' && c.available ? cell.info(c) : null, why = ci ? ci.reason : '';
+	v.st = i.up ? 'ok' : i.autostart === false ? 'off' : i.pending && !(ci && (c.sim?.state !== 'READY' || ci.roamOff)) ? 'pending' : 'err';
 	v.reason = v.st !== 'err' ? '' : cfgDev[0] === '@' && !all.find(x => x.interface === cfgDev.slice(1))?.up ? `${cfgDev.slice(1)} 连上后会自动连接` : why || (i.errors || []).map(e => ERR[e.code] || e.code).join('，') || '没有连上';
 	const a4 = (i['ipv4-address'] || []).map(a => `${a.address}/${a.mask}`), a6 = [...(i['ipv6-address'] || []), ...(i['ipv6-prefix-assignment'] || []).filter(p => p['local-address']).map(p => ({ address: p['local-address'].address, mask: p.mask }))].map(a => `${a.address}/${a.mask}`);
 	const gw = (i.route || []).find(r => ['0.0.0.0', '::'].includes(r.target) && r.mask === 0)?.nexthop, vol = b => hl.fmtVol(b || 0).join(' ');

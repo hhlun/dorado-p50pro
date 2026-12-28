@@ -184,16 +184,19 @@ g_load_config() {
 }
 
 g_profile() {
+	# Windows binds drivers by VID:PID, so each protocol needs its own PID. Avoid
+	# 18d1:4ee7: the UNISOC download driver claims it and hides the network port.
 	case "$PROFILE" in
-		ncm) FUNC=ncm.usb0; PROTO=ncm; PID=0x4ee7; PAMU3=1 ;;
-		ncm-software) FUNC=ncm.usb0; PROTO=ncm; PID=0x4ee7; PAMU3=0 ;;
-		rndis) FUNC=rndis.usb0; PROTO=rndis; PID=0x4ee4; PAMU3=1 ;;
-		rndis-software) FUNC=rndis.usb0; PROTO=rndis; PID=0x4ee4; PAMU3=0 ;;
-		ecm) FUNC=ecm.usb0; PROTO=ecm; PID=0x4ee7; PAMU3=0 ;;
+		ncm) FUNC=ncm.usb0; PROTO=ncm; PID=0x0105; PAMU3=1 ;;
+		ncm-software) FUNC=ncm.usb0; PROTO=ncm; PID=0x0105; PAMU3=0 ;;
+		rndis) FUNC=rndis.usb0; PROTO=rndis; PID=0x0106; PAMU3=1 ;;
+		rndis-software) FUNC=rndis.usb0; PROTO=rndis; PID=0x0106; PAMU3=0 ;;
+		ecm) FUNC=ecm.usb0; PROTO=ecm; PID=0x0107; PAMU3=0 ;;
 		*) g_error 'profile must be ncm, ncm-software, rndis, rndis-software or ecm'; return 64 ;;
 	esac
 	case "$ACM" in
-		0|1) ;;
+		0) ;;
+		1) PID=$(printf '0x%04x' "$((PID + 16))") ;;
 		*) g_error 'acm must be 0 or 1'; return 64 ;;
 	esac
 }

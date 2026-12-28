@@ -26,14 +26,16 @@ function info(c) {
 	const tech = !registered ? null : nrSa || (rat === 'nr' && !isReg(l)) ? '5G SA' : rat === 'nr' ? (isReg(n) ? '5G' : '5G NSA') : rat === 'lte' ? '4G LTE' : null;
 	const regText = registered ? (roaming ? '已注册(漫游)' : '已注册') : ({ 0: '未注册', 2: '正在搜网', 3: '注册被拒绝' })[num(reg.status)] || '未知';
 	const slot = c.physical_sim?.slot, off = c.available === false;
+	/* 漫游被数据漫游开关拦住:后端仍报 connecting,但不会去连 */
+	const roamOff = !off && c.radio_enabled !== false && !c.service_stopped && roaming && c.roaming_allowed === false && c.state !== 'pdp_active';
 	/* 该连却没连的原因;主动关掉的不算异常 */
 	const reason = off ? '蜂窝服务暂时读不到' : c.radio_enabled === false ? '飞行模式已打开' : c.service_stopped ? '蜂窝服务已停止'
 		: sim === 'ABSENT' ? '没有检测到 SIM 卡' : sim === 'NOT_READY' ? 'SIM 卡未就绪' : sim === 'SIM_PIN' || sim === 'SIM_PUK' ? 'SIM 卡' + SIM[sim]
-		: num(reg.status) === 3 ? '网络拒绝注册，请检查 SIM 卡和漫游设置' : !registered ? '正在搜索网络' : c.state !== 'pdp_active' ? (STATES[c.state] || c.state || '数据未连接') : '';
-	const wanted = c.radio_enabled !== false && c.automatic_connect !== false && !off;
+		: num(reg.status) === 3 ? '网络拒绝注册，请检查 SIM 卡和漫游设置' : !registered ? '正在搜索网络' : roamOff ? '漫游中，数据漫游已关闭' : c.state !== 'pdp_active' ? (STATES[c.state] || c.state || '数据未连接') : '';
+	const wanted = c.radio_enabled !== false && c.automatic_connect !== false && !off && !roamOff;
 	return { operator: BRANDS[op.brand] || op.name || op.plmn || BRANDS[op.home_brand] || null, plmn: op.plmn, registered, roaming, regText, sim, simText: SIM[sim] || sim || '未知',
 		simName: slot == null ? null : 'SIM ' + (slot + 1), cell, tech, band: cell ? (cell.band || [].concat(cell.band_candidates || []).join(' / ')) : null, bw: cell?.bandwidth_mhz,
-		connected: c.state === 'pdp_active', dataText: STATES[c.state] || c.state || '未知', reason, wanted, waiting: ['connecting', 'waiting_registration', 'waiting_attachment', 'waiting_radio'].includes(c.state) };
+		connected: c.state === 'pdp_active', dataText: roamOff ? '数据漫游已关闭' : STATES[c.state] || c.state || '未知', reason, wanted, roamOff, waiting: ['connecting', 'waiting_registration', 'waiting_attachment', 'waiting_radio'].includes(c.state) };
 }
 const RANGE = { rsrp: [-125, -70], rsrq: [-20, -3], sinr: [-5, 30] };
 function metrics(c) {

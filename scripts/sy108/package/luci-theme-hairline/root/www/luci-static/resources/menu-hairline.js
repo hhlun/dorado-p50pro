@@ -176,7 +176,7 @@ function init(tree) {
 	const l3 = sec && node.children[sec.id]?.children?.[here.split('/')[1]];
 	if (l3 && here.split('/').length > 2) { const kids = ui.menu.getChildren(l3).filter(k => k.title);
 		if (kids.length > 1) { const t = $('#tabmenu'); t.className = 'hl-chips'; t.style.display = ''; t.innerHTML = kids.map(k => `<a class="hl-chip" role="tab" aria-selected="${here.split('/')[2] === k.name}" href="${link(here.split('/').slice(0, 2).join('/') + '/' + k.name)}">${esc(_(k.title))}</a>`).join(''); } }
-	if (NAV.some(s => s.id === 'udx') && here !== 'udx/sms') { smsPoll(); poll.add(smsPoll, 60); }
+	if (NAV.some(s => s.id === 'udx') && here !== 'udx/sms') { smsPoll(); poll.add(smsPoll, 15); }
 }
 
 return baseclass.extend({
