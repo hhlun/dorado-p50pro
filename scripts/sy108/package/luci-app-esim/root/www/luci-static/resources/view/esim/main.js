@@ -10,11 +10,21 @@ const ERR = [[/^busy/, '卡正忙着，请稍等几秒再试'], [/not running/, 
 const call = (method, params = []) => { const f = rpc.declare({ object: 'dorado.esim', method, params, expect: { '': {} } });
 	return (...a) => f(...a).then(r => { if (r.error && r.state === undefined && r.present === undefined) throw new Error(say(r.error)); return r; }); };
 const say = e => { const x = ERR.find(([k]) => k.test(e)); return x ? x[1] : String(e); };
-const api = { load: call('load'), progress: call('progress'), download: call('download', ['code', 'confirm']), accept: call('accept'), decline: call('decline'), notify: call('notify'),
+const api = { load: call('load'), network: call('network'), progress: call('progress'), download: call('download', ['code', 'confirm']), accept: call('accept'), decline: call('decline'), notify: call('notify'),
 	enable: call('enable', ['iccid']), disable: call('disable', ['iccid']), remove: call('remove', ['iccid']), rename: call('rename', ['iccid', 'name']) };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const tail = s => '尾号 ' + String(s).slice(-4), name = p => p.nickname || p.name || p.provider || '未命名';
 const STEP = ['连接运营商服务器', '互相验证身份', '下载号码', '写进卡里'];
+/* 壳子没网时借电脑的网:电脑上的 ssh 在壳子里开一个代理口,后台写卡时从那里出去 */
+const copy = s => { const t = document.createElement('textarea'); t.value = s; t.style.cssText = 'position:fixed;opacity:0'; document.body.append(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok; };
+const online = async () => {
+	const via = () => api.network().then(r => r.via), now = await via(); if (now) return now;
+	const cmd = `ssh -R 10800 root@${location.hostname}`; let got = null;
+	await hl.dialog({ title: '壳子没有网络', ok: '继续', body: `<p>写号码要联网，可以借电脑的。电脑先连好自己的 Wi‑Fi 或网线，再打开“终端”运行：</p>${card(row(`<span class="mono">${esc(cmd)}</span>`, btn('复制', '', 'id="neC"')))}<p>密码是壳子的登录密码。连上后别关那个窗口，回来点继续。</p>`,
+		onOpen(d) { const b = $('#neC', d); b.onclick = () => { b.textContent = copy(cmd) ? '已复制' : '请手动复制'; }; },
+		onOk: async () => { got = await via(); if (!got) throw new Error('还没有连上，请确认命令正在运行，并且已经输过密码'); } });
+	return got;
+};
 const parts = c => c.trim().split('$'), needsCode = c => parts(c)[4] === '1';
 
 /* 二维码只在浏览器里识别;识别程序用到时才载入 */
@@ -78,7 +88,7 @@ return hl.page({
 					+ row('二维码图片', btn('选择图片', '', 'id="esQ"') + '<input type="file" accept="image/*" id="esF" hidden>', '图片只在浏览器里识别，不会上传')
 					+ (a.ask ? row('确认码', hl.inpH(a.confirm || '', '', 'text', 'id="esP" autocomplete="off"'), '运营商另外给你的一串数字') : '') + end(btn('下一步', '', 'id="esGo"'))
 				: a.step === 'info' ? kv([['号码', title], ['运营商', esc(p.serviceProviderName || '—')], ['剩余空间', d.free == null ? '—' : hl.fmtBytes(d.free)]]) + end(btn('取消', '', 'id="esX"') + btn('写进卡里', '', 'id="esGo"'))
-				: a.step === 'busy' ? row(STEP[0], hl.meter(2), '大约一两分钟，写完之前别拔卡、别断电')
+				: a.step === 'busy' ? row(STEP[0], hl.meter(2), `大约一两分钟，写完之前别拔卡、别断电${a.via === 'computer' ? '，也别关电脑上的命令窗口' : ''}`)
 				: row(`${title} 已写进卡里`, btn('先不用', '', 'id="esX"') + btn('现在启用', '', 'id="esGo"'));
 			const ok = $('#esGo', b), x = $('#esX', b), c = $('#esC', b), k = $('#esP', b);
 			if (x) x.onclick = () => a.step === 'info' ? hl.run(x, () => api.decline().then(() => watch()).catch(() => {}).then(reset)) : reset();
@@ -88,9 +98,10 @@ return hl.page({
 				if (k) k.oninput = () => { add.confirm = k.value; };
 				$('#esQ', b).onclick = () => $('#esF', b).click();
 				$('#esF', b).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) readQR(f).then(t => { c.value = t.trim(); hl.check(c); set(c.value); hl.toast('已识别'); }, () => hl.toast('没认出二维码，换一张清楚的', 4000)); };
-				ok.onclick = () => {
+				ok.onclick = async () => {
 					if (!hl.check(c, null, false, v => /^LPA:1\$[^$\s]+\$[^\s]*$/.test(v) || '激活码应该以 LPA:1$ 开头') || (k && !hl.check(k))) return;
-					hl.run(ok, () => api.download(c.value.trim(), k ? k.value.trim() : '').then(() => watch()).then(j => j.state === 'confirm' ? go({ step: 'info', info: j.profile || {} }) : write(), e => { if (/确认码/.test(e.message) && !add.ask) go({ ask: true }); throw e; }));
+					const via = await hl.run(ok, online); if (!via || !ok.isConnected) return; add.via = via;
+					hl.run(ok, () => api.download(c.value.trim(), k ? k.value.trim() : '').then(() => watch()).then(j => j.state === 'confirm' ? go({ step: 'info', info: j.profile || {} }) : write(), e => { if (/确认码/.test(e.message) && !add.ask) go({ ask: true }); throw via === 'computer' && /服务器/.test(e.message) ? new Error('没连上运营商的服务器，请确认电脑自己能上网、激活码没输错') : e; }));
 				};
 			} else if (a.step === 'info') ok.onclick = () => hl.run(ok, () => api.accept().then(write));
 			else if (a.step === 'done') ok.onclick = () => { const q = (d.profiles || []).find(z => z.iccid === p.iccid); reset(); if (q) use(q.iccid); };

@@ -13,6 +13,7 @@
 #include <libubox/blobmsg_json.h>
 #include <libubus.h>
 #include <math.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -21,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -34,7 +36,12 @@
 #define ANSWER RUN "/answer"    /* "y" or "n" to the preview */
 #define LOCK RUN "/lock"	/* the card has one user at a time */
 #define WANTED RUN "/wanted"     /* somebody waits while operators are being told */
+/* Where "ssh -R 10800" from a computer lends its network, as a SOCKS proxy */
+#define LENT_PORT 10800
 #define ISD_R "A0000005591010FFFFFFFF8900000100"
+
+#define STRING_(x) #x
+#define STRING(x) STRING_(x)
 
 typedef struct json_object J;
 
@@ -150,6 +157,51 @@ static J *operate(const char *method, J *args)
 	}
 	json_object_put(ref);
 	return result;
+}
+
+/* ---------- the way to the operator ---------- */
+
+/* Whether a computer lends its network right now. The answer comes from ssh on the
+ * computer, so an open port that nobody serves any more does not count. */
+static bool lent(void)
+{
+	struct sockaddr_in to = {.sin_family = AF_INET,
+				 .sin_port = htons(LENT_PORT),
+				 .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+	struct timeval limit = {.tv_sec = 3};
+	char reply[2];
+	int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return false;
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+	bool ok = !connect(fd, (struct sockaddr *)&to, sizeof(to)) &&
+		  send(fd, "\5\1\0", 3, MSG_NOSIGNAL) == 3 &&
+		  recv(fd, reply, 2, MSG_WAITALL) == 2 && reply[0] == 5 && !reply[1];
+	close(fd);
+	return ok;
+}
+
+/* Whether there is a default route, IPv4 or IPv6. */
+static bool online(void)
+{
+	char line[256], name[64];
+	unsigned to, gateway, flags, mask, prefix;
+	bool found = false;
+	FILE *f = fopen("/proc/net/route", "r");
+	while (f && !found && fgets(line, sizeof(line), f))
+		found = sscanf(line, "%63s %x %x %x %*s %*s %*s %x", name, &to, &gateway, &flags,
+			       &mask) == 5 &&
+			!to && !mask && (flags & 1) && !(flags & 0x200);
+	if (f)
+		fclose(f);
+	f = found ? NULL : fopen("/proc/net/ipv6_route", "r");
+	while (f && !found && fgets(line, sizeof(line), f))
+		found = sscanf(line, "%32s %x %*s %*s %*s %*s %*s %*s %x", name, &prefix, &flags) == 3 &&
+			!prefix && strspn(name, "0") == 32 && (flags & 1) && !(flags & 0x200);
+	if (f)
+		fclose(f);
+	return found;
 }
 
 /* ---------- lpac ---------- */
@@ -270,6 +322,8 @@ static bool lpac(J **data, unsigned seconds, const char *const *args)
 	int in[2], out[2];
 	if (data)
 		*data = NULL;
+	/* Somebody who lends a network wants it used, even next to a mobile one. */
+	bool proxy = (!strcmp(args[1], "download") || !strcmp(args[1], "process")) && lent();
 	if (pipe2(in, O_CLOEXEC) || pipe2(out, O_CLOEXEC))
 		return fail("system: %s", strerror(errno));
 	pid_t pid = fork();
@@ -283,6 +337,8 @@ static bool lpac(J **data, unsigned seconds, const char *const *args)
 		dup2(out[1], 1);
 		setenv("LPAC_APDU", "stdio", 1);
 		setenv("LPAC_HTTP", "curl", 1);
+		if (proxy) /* names are looked up on the computer, too */
+			setenv("ALL_PROXY", "socks5h://127.0.0.1:" STRING(LENT_PORT), 1);
 		signal(SIGPIPE, SIG_DFL);
 		execv(LPAC, (char *const *)argv);
 		_exit(127);
@@ -595,6 +651,11 @@ static J *handle(const char *method, J *args)
 {
 	if (!strcmp(method, "progress"))
 		return progress();
+	if (!strcmp(method, "network")) {
+		J *out = json_object_new_object();
+		put(out, "via", lent() ? "computer" : online() ? "own" : NULL);
+		return out;
+	}
 	if (!strcmp(method, "accept") || !strcmp(method, "decline"))
 		return answer(method) ? json_object_new_object() : NULL;
 	if (!strcmp(method, "download"))
@@ -621,7 +682,7 @@ static J *handle(const char *method, J *args)
 int main(int argc, char **argv)
 {
 	static const char methods[] =
-	    "{\"load\":{},\"progress\":{},\"accept\":{},\"decline\":{},\"notify\":{},"
+	    "{\"load\":{},\"network\":{},\"progress\":{},\"accept\":{},\"decline\":{},\"notify\":{},"
 	    "\"download\":{\"code\":\"str\",\"confirm\":\"str\"},"
 	    "\"enable\":{\"iccid\":\"str\"},\"disable\":{\"iccid\":\"str\"},"
 	    "\"remove\":{\"iccid\":\"str\"},\"rename\":{\"iccid\":\"str\",\"name\":\"str\"}}";
