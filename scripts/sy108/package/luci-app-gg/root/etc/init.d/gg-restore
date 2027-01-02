@@ -1,0 +1,9 @@
+#!/bin/sh /etc/rc.common
+# Recover an interrupted session before the cellular daemon starts.
+START=09
+boot() {
+	[ -f /etc/gg-restore.pending ] || return 0
+	uci set udx-cellular.modem.automatic_connect=0 &&
+	uci set udx-cellular.modem.roaming=0 &&
+	uci commit udx-cellular && rm -f /etc/gg-restore.pending
+}

@@ -1,0 +1,19 @@
+{
+	"luci-app-gg": {
+		"description": "GG 保号",
+		"read": {
+			"ubus": {
+				"dorado.gg": [
+					"status"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"dorado.gg": [
+					"start"
+				]
+			}
+		}
+	}
+}

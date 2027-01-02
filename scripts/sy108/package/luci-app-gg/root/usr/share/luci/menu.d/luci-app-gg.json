@@ -1,0 +1,15 @@
+{
+	"admin/plugins/gg": {
+		"title": "GG 保号",
+		"description": "giffgaff 单次流量保号",
+		"action": {
+			"type": "view",
+			"path": "gg/main"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-gg"
+			]
+		}
+	}
+}
