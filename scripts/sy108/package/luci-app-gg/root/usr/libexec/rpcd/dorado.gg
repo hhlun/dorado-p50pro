@@ -16,6 +16,19 @@ safe(){
  [ "$(uci get udx-cellular.modem.roaming)" = 0 ] && [ "$(cat /sys/class/net/wwan0/operstate)" = down ] &&
  ! ip addr show wwan0 | grep -q 'inet '
 }
+lan_addresses(){
+ addr=$(ip -4 addr show dev br-usb) || return 1
+ printf '%s\n' "$addr" | awk '
+ $1=="inet" && $3=="brd" {
+   sub(/\/.*/, "", $2)
+   if ($2 ~ /^[0-9.]+$/ && $4 ~ /^[0-9.]+$/) {
+     print $2 ", " $4
+     found=1
+     exit
+   }
+ }
+ END { if (!found) exit 1 }'
+}
 check(){
  [ -x /etc/rc.d/S09gg-restore ] && [ /etc/rc.d/S09gg-restore -ef /etc/init.d/gg-restore ] || { echo recovery; return; }
  for tool in curl nft jsonfilter setsid ip ubus uci; do command -v "$tool" >/dev/null || { echo tools; return; }; done
@@ -25,6 +38,7 @@ check(){
  case "$(field operator.plmn)" in 460??|460???) ;; *) echo network; return;; esac
  [ "$(field apn_mode)" = auto ] || [ "$(field profile.apn)" = giffgaff.com ] || { echo apn; return; }
  [ "$(ls /sys/class/net/br-usb/brif)" = uncm0 ] && [ "$(cat /sys/class/net/uncm0/operstate)" = up ] || { echo usb; return; }
+ lan_addresses >/dev/null || { echo usb; return; }
  [ "$(bytes)" = 0 ] || { echo used; return; }
  nft list table inet gguard >/dev/null 2>&1 && { echo busy; return; }
  rules=$(nft list ruleset) || { echo tools; return; }
@@ -94,13 +108,14 @@ sleep 3
 # Public Cloudflare service endpoints. No DNS during the isolated session.
 dest=162.159.140.220
 trace=1.1.1.1
+lan=$(lan_addresses) || exit 4
 nft -f - <<EOF || exit 4
 table inet gguard {
  # Run before fw4's software flowtable (priority 0), even for existing flows.
  # Keep local management, ARP and DHCP. Forwarding is still denied below.
  chain lan_guard {
  type filter hook ingress device uncm0 priority -310; policy accept;
- fib daddr type { local, broadcast, multicast } accept
+ ip daddr { $lan, 255.255.255.255, 224.0.0.0/4 } accept
  ip6 daddr { fe80::/10, ff02::/16 } accept
  meta protocol { ip, ip6 } counter drop
  }
