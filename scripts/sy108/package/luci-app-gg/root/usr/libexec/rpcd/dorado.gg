@@ -1,0 +1,146 @@
+#!/bin/sh
+umask 077
+D=/var/run/dorado-gg
+SELF=/usr/libexec/rpcd/dorado.gg
+case "$1" in
+ list) echo '{"status":{},"start":{"confirm":"str","provider":"str"}}'; exit;;
+ call|worker|guard) ;;
+ *) exit 1;;
+esac
+mkdir -p "$D" && cd "$D" || exit 1
+cell(){ ubus -t 2 call udx.cellular status; }
+field(){ printf '%s' "$snap" | jsonfilter -e "@.$1"; }
+bytes(){ awk '/wwan0:/{print $2+$10}' /proc/net/dev; }
+safe(){
+ snap=$(cell) && [ "$(field automatic_connect),$(field roaming_allowed),$(field data_requested)" = false,false,false ] &&
+ [ "$(uci get udx-cellular.modem.roaming)" = 0 ] && [ "$(cat /sys/class/net/wwan0/operstate)" = down ] &&
+ ! ip addr show wwan0 | grep -q 'inet '
+}
+check(){
+ for tool in curl nft jsonfilter setsid ip ubus uci; do command -v "$tool" >/dev/null || { echo tools; return; }; done
+ safe || { echo data; return; }
+ case "$(field imsi)" in 23410*) ;; *) echo sim; return;; esac
+ [ "$(field sim.state),$(field roaming),$(field registration.registered)" = READY,true,true ] || { echo network; return; }
+ case "$(field operator.plmn)" in 460??|460???) ;; *) echo network; return;; esac
+ [ "$(field apn_mode)" = auto ] || [ "$(field profile.apn)" = giffgaff.com ] || { echo apn; return; }
+ [ "$(ls /sys/class/net/br-usb/brif)" = uncm0 ] && [ "$(cat /sys/class/net/uncm0/operstate)" = up ] || { echo usb; return; }
+ [ "$(bytes)" = 0 ] || { echo used; return; }
+ nft list table inet gguard >/dev/null 2>&1 && { echo busy; return; }
+ rules=$(nft list ruleset) || { echo tools; return; }
+ printf %s "$rules" | grep -Eq "flowtable |flow add @" && { echo offload; return; }
+ echo ready
+}
+state(){ echo "$1" >state.new && mv state.new state; }
+reply(){ printf '{"check":"%s","result":"%s","bytes":%s}\n' "$1" "$(cat state 2>/dev/null || echo idle)" "$(cat total 2>/dev/null || echo 0)"; }
+call(){ ubus -t 2 call udx.cellular "$1" "$2" | grep -q '"accepted": true'; }
+if [ "$1" = call ]; then
+ body=$(cat)
+ [ ! -d lock ] || { reply busy; exit; }
+ ok=$(check)
+ if [ "$2" = start ] && [ "$(printf %s "$body" | jsonfilter -e @.provider)" = cloudflare ] && [ "$ok" = ready ] && [ "$(printf %s "$body" | jsonfilter -e @.confirm)" = GG120 ] && [ "$(cat state 2>/dev/null)" != ok ] && mkdir lock; then
+  state pending
+  : >worker.log
+  setsid sh "$SELF" worker </dev/null >worker.log 2>&1 &
+  for i in 1 2 3 4 5; do
+   [ -f lock/started ] && break
+   sleep 0.2
+  done
+  if [ ! -f lock/started ]; then
+   state failed
+   mv lock "failed-$$"
+   reply failed
+  else reply busy; fi
+ else reply "$ok"; fi
+ exit
+fi
+if [ "$1" = guard ]; then
+ for i in $(seq 1 105); do
+  [ -f lock/end ] && break
+  [ "$(bytes)" -lt 262144 ] && [ $(( $(cat /sys/class/net/uncm0/flags) & 1 )) = 1 ] && nft list table inet gguard >/dev/null || break
+  sleep 0.5
+ done
+ touch lock/stop
+ nft list table inet gguard
+ nft flush chain inet gguard out
+ nft flush chain inet gguard inbound
+ nft add rule inet gguard out oifname lo accept
+ nft add rule inet gguard out oifname br-usb accept
+ nft add rule inet gguard inbound iifname lo accept
+ nft add rule inet gguard inbound iifname br-usb accept
+ for n in $(seq 1 15); do call disconnect '{}' && break; sleep 1; done
+ for n in $(seq 1 15); do call policy '{"automatic_connect":false,"roaming":false}' && break; sleep 1; done
+ sleep 2
+ bytes >total
+
+ state unsafe
+ if safe && nft delete table inet gguard; then
+  rm -f /etc/gg-restore.pending
+  state "$(cat lock/end 2>/dev/null || echo limit)"
+  mv lock "finished-$$"
+ fi
+ exit
+fi
+[ "$1" = worker ] && [ -d lock ] || exit 1
+trap 'state failed; mv lock "failed-$$"' EXIT
+touch lock/started || exit 1
+sleep 3
+[ -d lock ] && [ "$(check)" = ready ] || exit 2
+# Public Cloudflare service endpoints. No DNS during the isolated session.
+dest=162.159.140.220
+trace=1.1.1.1
+nft -f - <<EOF || exit 4
+table inet gguard {
+ chain fw {
+ type filter hook forward priority -310; policy drop;
+ counter drop
+ }
+ chain out {
+ type filter hook output priority -310; policy drop;
+ oifname { "lo", "br-usb" } accept
+ oifname "wwan0" ip daddr $trace tcp sport 48931 tcp dport 443 counter accept
+ oifname "wwan0" ip daddr $dest tcp sport 48932 tcp dport 443 counter accept
+ counter drop
+ }
+ chain inbound {
+ type filter hook input priority -310; policy drop;
+ iifname { "lo", "br-usb" } accept
+ iifname "wwan0" ip saddr $trace tcp sport 443 tcp dport 48931 counter accept
+ iifname "wwan0" ip saddr $dest tcp sport 443 tcp dport 48932 counter accept
+ counter drop
+ }
+}
+EOF
+
+
+setsid sh "$SELF" guard </dev/null >guard.log 2>&1 &
+watch=$!
+sleep 1
+kill -0 "$watch" || { nft delete table inet gguard; exit 6; }
+result=failed
+trap 'echo "$result" >lock/end' EXIT
+[ ! -e lock/stop ] && [ $(( $(cat /sys/class/net/uncm0/flags) & 1 )) = 1 ] || exit 7
+snap=$(cell)
+case "$(field imsi)" in 23410*) ;; *) exit 8;; esac
+touch /etc/gg-restore.pending && sync || exit 7
+[ ! -e lock/stop ] || exit 7
+call policy '{"automatic_connect":false,"roaming":true}' || exit 7
+sleep 2
+[ "$(cell | jsonfilter -e @.automatic_connect -e @.roaming_allowed | xargs)" = 'false true' ] && [ ! -e lock/stop ] || exit 8
+call connect '{"automatic":false}' || exit 9
+for i in $(seq 1 27); do
+ sleep 1
+ [ ! -e lock/stop ] || exit 10
+ ip -4 route get "$dest" 2>/dev/null | grep -q 'dev wwan0' && break
+
+done
+ip -4 route get "$dest" | grep -q 'dev wwan0' || exit 11
+src=$(ip -4 route get "$dest" | awk '/dev wwan0/{for(i=1;i<NF;i++) if($i=="src") print $(i+1)}')
+[ -n "$src" ] || exit 11
+
+result=trace
+location=$(curl -q --noproxy "*" -4 --interface "$src" --local-port 48931 -fsS --max-time 9 --max-filesize 2048 https://1.1.1.1/cdn-cgi/trace) || exit 12
+result=country
+printf '%s\n' "$location" | grep -q '^loc=GB$' && [ ! -e lock/stop ] && [ "$(bytes)" -lt 65000 ] || exit 13
+result=download
+response=$(curl -q --noproxy "*" -4 --interface "$src" --local-port 48932 --resolve speed.cloudflare.com:443:$dest --max-time 10 --max-filesize 120000 -fsS -o /dev/null -w 'HTTP=%{http_code} bytes=%{size_download}\n' 'https://speed.cloudflare.com/__down?bytes=120000') || exit 14
+[ "$response" = "HTTP=200 bytes=120000" ] && result=ok
