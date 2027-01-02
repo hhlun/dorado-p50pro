@@ -31,7 +31,7 @@ return view.extend({
             main : {
                 number : '',
                 text : '',
-                max_count : String(settings.max_count || 50),
+                max_count : String(settings.max_count || 150),
                 max_sent_count : String(settings.max_sent_count || 10),
                 direct_receive : settings.direct_receive ? '1' : '0'
             }
@@ -60,7 +60,7 @@ return view.extend({
             return o;
         }
         function timestamp(r) {
-            var t = r.timestamp || r.received_at;
+            var t = r.sent_at || r.timestamp || r.received_at;
             return typeof t === 'number' ? new Date(t * 1000).toLocaleString() : t;
         }
         var columns = [

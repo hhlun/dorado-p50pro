@@ -64,7 +64,7 @@ return hl.page({
 			set('cSub', esc([i.tech, i.band, i.bw ? i.bw + ' MHz' : '', i.simName, 'SIM ' + i.simText, i.sim === 'READY' ? i.regText : '', i.connected ? '' : i.reason, '更新于 ' + new Date().toTimeString().slice(0, 8)].filter((t, k, l) => t && l.indexOf(t) === k).join(' · ')));
 			set('cTags', (i.connected ? state('已连接') : i.wanted ? (i.waiting && i.sim === 'READY' ? state('连接中', 'pending') : state('未连接', 'err')) : state('已关闭', 'off')));
 			TILES.forEach(([, , k]) => { const s = m[k]; $(`[data-sig="${k}"]`, root).textContent = cell.neg(s.v); const b = $(`[data-sigbar="${k}"]`, root); b.style.width = (s.pct || 0) + '%'; b.dataset.level = s.pct != null && s.pct < 30 ? 'high' : ''; $(`[data-sigq="${k}"]`, root).textContent = s.word; $$(`[data-bars="${k}"] i`, root).forEach((e, n) => e.classList.toggle('on', n < s.bars)); });
-			const t = y => esc(udx.value(y)), err = [c.last_error, c.sim_error].filter(Boolean).map(String);
+			const t = y => esc(udx.value(y)), err = [c.last_error, c.sim_error, c.mode_error && '网络模式没设置成功，已按原模式找网：' + c.mode_error].filter(Boolean).map(String);
 			set('cDetail', kv([['ARFCN', t(x.arfcn)], ['PCI', t(x.pci)], ['TAC', t(x.tac)], ['Cell ID', t(x.cell_id)], ['带宽', x.bandwidth_mhz ? x.bandwidth_mhz + ' MHz' : '—'], ['注册状态', esc(i.regText)], ['射频', c.cfun === 1 ? '开' : [0, 4].includes(c.cfun) ? '关' : '—'],
 				['IPv4', t(c.data_session?.ipv4)], ['IMSI', t(c.imsi)], ['ICCID', t(c.iccid)],
 				['AMBR 下行 / 上行', `${speed(q.ambr_downlink_kbps)} / ${speed(q.ambr_uplink_kbps)} Mbit/s`], ['GBR 下行 / 上行', `${speed(q.gbr_downlink_kbps)} / ${speed(q.gbr_uplink_kbps)} Mbit/s`], ['MBR 下行 / 上行', `${speed(q.mbr_downlink_kbps)} / ${speed(q.mbr_uplink_kbps)} Mbit/s`],

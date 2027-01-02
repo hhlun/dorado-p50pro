@@ -1,0 +1,12 @@
+{
+  "luci-dorado-clock": {
+    "description": "Set the clock from the browser after login",
+    "write": {
+      "ubus": {
+        "dorado.clock": [
+          "offer"
+        ]
+      }
+    }
+  }
+}

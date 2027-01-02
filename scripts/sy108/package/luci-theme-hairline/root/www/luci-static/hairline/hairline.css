@@ -696,6 +696,13 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
 
 /* 接口卡片 */
 .iface-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
+/* usbmgmt 占左边整列,wan / wan6 在右边上下排,两边等高 */
+.iface-trio { align-items: stretch; }
+.iface-trio > :first-child { grid-row: span 2; }
+.iface-trio > [data-slot] { display: grid; }
+.iface-trio .iface-card { display: flex; flex-direction: column; }
+.iface-trio .iface-card .hl-kv { flex: 1; }
+.iface-trio .iface-reason { display: flex; flex: 1; align-items: center; min-height: 45px; padding-block: 0; border-bottom: 0; font-size: 14px; }
 .iface-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-6); border-bottom: 1px solid var(--line-soft); }
 .iface-name { display: flex; align-items: center; gap: var(--sp-3); font-weight: 500; }
 .iface-ic { flex: none; width: 24px; height: 24px; margin-left: -2px; color: var(--ink-2); } /* 图形本身有 2px 内边距,左移后和下面的文字对齐 */
@@ -720,6 +727,12 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
 .count { color: var(--ink-3); font-size: var(--fs-sm); }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--line-soft); flex-wrap: wrap; }
 .toolbar .hl-row-flex { gap: var(--sp-2); }
+/* 一次性提醒气泡:闪三下,停一会儿,自己淡出;期间顶替计数,不撑高这一行 */
+.count:has(+ .hl-tip:not([hidden])) { display: none; }
+.hl-tip { padding: 4px 8px; white-space: nowrap; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: var(--fs-xs); animation: hl-breathe 1s ease-in-out 3, tipOut .6s ease 7.4s forwards; }
+.hl-tip[hidden] { display: none; }
+@keyframes tipOut { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hl-tip { animation: none; } }
 
 /* 浮层:对话框 / 命令面板 */
 .overlay {
@@ -784,6 +797,7 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
   .hl-nav { display: none; }
   .m-nav-btn { display: inline-grid; }
   .sig-grid, .iface-grid { grid-template-columns: 1fr; }
+  .iface-trio > :first-child { grid-row: auto; }
   .hl-icon-group { gap: var(--sp-2); }
   .hl-icon-btn { width: 40px; height: 40px; }
   .hl-row { flex-wrap: wrap; }
@@ -917,6 +931,9 @@ body:has(#savebar[data-show="true"]) .sms-cap { bottom: 84px; }
 .stale { opacity: .55; }
 .hl-kv dd .hl-state { margin-left: 0; }
 .chip-ro { cursor: default; }
+.stk-text { white-space: pre-line; overflow-wrap: anywhere; } /* SIM 卡给的文字可能带换行 */
+.stk-go { flex: none; display: flex; color: var(--ink-3); }
+.stk-go svg { width: 16px; height: 16px; }
 .tabpanel > .hl-card + .hl-card, .tabpanel > .hl-card + .tab-note + .hl-card { margin-top: var(--sp-4); }
 
 /* 提示条(LuCI alert-message / addNotification) */
@@ -1133,7 +1150,12 @@ table.table { display: table; }
 .cbi-tooltip-container > .cbi-tooltip { position: absolute; left: auto; right: 0; bottom: 100%; width: max-content; }
 .cbi-tooltip-container:hover > .cbi-tooltip, body > .cbi-tooltip[style*="opacity: 1"] { opacity: 1; }
 .cbi-filebrowser { display: flex; flex-direction: column; }
+*:has(> .cbi-filebrowser.open) { width: 100%; }
 .cbi-filebrowser > ul { list-style: none; margin: 0; padding: 0; }
+.cbi-filebrowser > ul > li { display: flex; align-items: center; gap: var(--sp-4); min-height: 44px; padding: var(--sp-1) 0; }
+.cbi-filebrowser > ul > li + li { border-top: 1px solid var(--line-soft); }
+.cbi-filebrowser > ul > li > .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cbi-filebrowser > ul > li > .mtime { color: var(--ink-3); font-size: var(--fs-sm); }
 #view pre:not(.mono-box) { font-family: var(--mono); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; }
 abbr { text-decoration: none; }
 .cbi-map a:not(.btn):not(.cbi-button), .cbi-map-descr a, .cbi-value-description a { text-decoration: underline; text-underline-offset: 3px; }
@@ -1225,3 +1247,20 @@ abbr { text-decoration: none; }
 @media (max-width: 900px) { .hl-card .hl-kv > dt { padding-left: var(--sp-6); } .hl-card .hl-kv > dd { padding-right: var(--sp-6); } }
 /* 接口停用后只剩「删除」在最左,文字对齐上面的内容 */
 .iface-foot > .hl-btn-danger-text:first-child { margin-left: calc(var(--sp-4) * -1); }
+
+/* 插件卡片:插件的页面放在里面,和系统界面互不影响 */
+#plug { z-index: 65; padding: 5vh var(--sp-4); }
+.plug-card { display: flex; flex-direction: column; width: min(960px, 100%); height: 90vh; overflow: hidden; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); }
+.plug-head { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-6); border-bottom: 1px solid var(--line-soft); }
+.plug-head h3 { font-size: var(--fs-h3); font-weight: 500; }
+.plug-card iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: transparent; }
+.has-plug { overflow: hidden; }
+[data-embed] .hl-topbar, [data-embed] .nav-pop, [data-embed] .crumb, [data-embed] .hl-title { display: none; }
+[data-embed] .hl-page { max-width: none; padding: 0 var(--sp-6) var(--sp-14); }
+[data-embed] #tabmenu { margin-top: var(--sp-5); }
+@media (max-width: 720px) {
+	#plug { padding: 0; }
+	.plug-card { height: 100dvh; border: 0; border-radius: 0; }
+	.plug-head { padding-left: var(--sp-4); }
+	[data-embed] .hl-page { padding: 0 var(--sp-4) var(--sp-14); }
+}

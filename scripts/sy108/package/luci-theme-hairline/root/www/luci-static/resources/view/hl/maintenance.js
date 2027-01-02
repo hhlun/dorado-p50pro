@@ -54,7 +54,7 @@ return hl.page({
 	html(pg, [b, mtd, rec, chg, up]) {
 		const parts = [...mtd.matchAll(/^mtd(\d+): .+ "(.+?)"$/mg)].map(m => [m[1], `mtd${m[1]} · ${m[2]}`]), staged = Object.keys(chg).length > 0;
 		return section('刷写固件', card(
-				row('当前固件', `<span class="hl-muted">${esc(b.release?.description || '—')} · 内核 ${esc(b.kernel || '—')}</span>`) +
+				row('当前固件', `<span class="hl-muted">${esc(hl.firmware(b.release))} · 内核 ${esc(b.kernel || '—')}</span>`) +
 				row('固件文件', up.type === 'file' ? `<input type="file" id="fwFile" hidden>${btn('选择固件…', 'outline', 'id="fwPick"')}` : '<span class="hl-muted">这个系统不支持在线刷写</span>', 'sysupgrade 镜像(.bin)。上传后会先校验格式并显示校验值，确认后才开始刷写')) +
 				note('新固件第一次启动是试运行：起不来会自动回到 Recovery。刷写过程中请勿断电或拔出设备。'))
 			+ section('重启与恢复', card(

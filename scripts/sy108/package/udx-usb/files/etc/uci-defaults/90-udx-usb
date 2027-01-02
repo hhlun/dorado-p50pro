@@ -75,6 +75,14 @@ if ! uci -q get firewall.usbmgmt >/dev/null; then
 	uci set firewall.usbmgmt.output=ACCEPT
 	uci set firewall.usbmgmt.forward=REJECT
 fi
+# The stock SSH default binds to "lan", which does not exist here, so dropbear
+# would never start. Listen on all interfaces; the firewall still guards WAN.
+if [ "$(uci -q get dropbear.main.DirectInterface)" = lan ] &&
+	! uci -q get network.lan >/dev/null; then
+	uci -q delete dropbear.main.DirectInterface || true
+	uci -q delete dropbear.main._direct || true
+	uci commit dropbear
+fi
 uci commit network
 uci commit dhcp
 uci commit firewall

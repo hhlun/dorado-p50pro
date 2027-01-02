@@ -6,7 +6,7 @@
 
 ## 下载
 
-到 [Releases](https://github.com/hhlun/dorado-p50pro/releases) 下载 `Dorado-v27.zip`，解压后先看 `使用说明.txt`。页面上的 Source code 压缩包只含源码，不能刷机。
+到 [Releases](../../releases) 下载最新的整合包，解压后先看 `使用说明.txt`。页面上的 Source code 压缩包只含源码，不能刷机。
 
 刷机前请自行备份。不要改写、也不要公开 `nr_fixnv*`、`nr_runtimenv*`、`prodnv`、`miscdata`、`persist` 分区，里面有 IMEI、序列号和基带校准数据。
 
@@ -16,6 +16,14 @@
 - 支持手机页面和深色模式，HTTPS 可选（默认关闭）
 - USB 网卡支持 RNDIS 和 NCM
 
+源码里的 v29 还加入了（安装包还没发布）：
+
+- 插件页：在网页上安装、打开和卸载 `.apk` 插件
+- eSIM 实体卡管理：查看、切换、改名、删除号码，用二维码写进新号码
+- SIM 卡自带菜单（STK）
+- CPU 忙时升到 1352 MHz，闲时回到 768 MHz，以前一直停在 768 MHz
+- 关闭移动数据后仍能收短信，SIM 卡短信存满前自动整理
+
 想先看界面，可以下载 [界面演示](docs/preview.html) 用浏览器打开，里面是模拟数据。
 
 ## 已知问题
@@ -23,8 +31,8 @@
 | 现象 | 说明 |
 |---|---|
 | 中国广电卡能收短信，不能发 | 返回 `+CMS ERROR: 313`，原因未定位 |
-| Windows 上没有网卡 | v27 的 USB 编号会被 UNISOC 下载驱动占用，可在设备管理器里换回系统自带的网卡驱动。源码已换编号，待实测 |
-| 漫游时可能连不上 | v27 在网络只提供 IPv4 时会断开，把 APN 协议改成 IPv4 可以连接。源码已修改，待实测 |
+| Windows 上没有网卡 | v27 的 USB 编号会被 UNISOC 下载驱动占用，可在设备管理器里换回系统自带的网卡驱动。v29 已换编号 |
+| 漫游时可能连不上 | v27 在网络只提供 IPv4 时会断开，把 APN 协议改成 IPv4 可以连接。v29 已修复 |
 
 ## 源码与编译
 
@@ -35,7 +43,7 @@
 | 网页后台 | [luci-theme-hairline](scripts/sy108/package/luci-theme-hairline/) |
 | U-Boot、FDL2 补丁 | [docs/dorado/patches](docs/dorado/patches/) |
 
-在 GitHub Actions 里手动运行「编译固件」可以编译主系统和 Recovery，步骤见 [build.yml](.github/workflows/build.yml)。自己编译的固件没有经过实机验证。
+在 GitHub Actions 里手动运行「编译固件」可以编译主系统和 Recovery，步骤见 [build.yml](.github/workflows/build.yml)。自己编译的固件请自行承担风险。v29 起机型标识改为 `soyealink,dorado`，旧版系统和旧 Recovery 可以直接升级；换成 v29 的 Recovery 后，不能再刷 v28 及更早的固件。
 
 ## 来源与许可
 

@@ -224,11 +224,21 @@ static void failed(struct controller *c, const char *prefix)
 		controller_publish(c);
 }
 
+/* Conversations with the card itself, not about the network. */
+static bool card_talk(const char *operation)
+{
+	return !strncmp(operation, "stk_", 4) || !strncmp(operation, "sim_", 4);
+}
+
 static void *worker(void *opaque)
 {
 	struct control *shared = opaque;
 	struct controller *c = shared->controller;
 	double last = 0, next_connect = 0, next_reopen = 0;
+	/* Leave a normal boot to the dial path; netifd requests it shortly. */
+	double next_standby =
+	    text_equal(str(c->config, "automatic_connect"), "1") ? mono() + 30 : 0;
+	unsigned standby_backoff = 15;
 	int exit_status = 0;
 	while (running) {
 		double now = mono();
@@ -237,7 +247,7 @@ static void *worker(void *opaque)
 			if (transport_reopen(&c->transport) < 0)
 				snprintf(c->error, sizeof(c->error), "%s", cell_error);
 			else {
-				c->initialized = c->ims_initialized = false;
+				c->initialized = c->ims_initialized = c->stk.active = false;
 				memset(c->telemetry_due, 0, sizeof(c->telemetry_due));
 				c->error[0] = 0;
 				controller_publish(c);
@@ -270,7 +280,10 @@ static void *worker(void *opaque)
 				string(job, "state",
 				       c->transport.poisoned ? "uncertain" : "failed");
 				string(job, "error", cell_error);
-				failed(c, NULL);
+				/* A mistyped answer to a SIM menu says nothing about the link. */
+				if (!card_talk(str(job, "operation")) ||
+				    c->transport.poisoned)
+					failed(c, NULL);
 			}
 			real(job, "finished_uptime", mono());
 			if (finish(shared, job) < 0) {
@@ -279,7 +292,9 @@ static void *worker(void *opaque)
 				running = 0;
 			}
 			controller_publish(c);
-			last = 0;
+			/* Clicking through a SIM menu changes nothing that needs a refresh. */
+			if (!card_talk(str(job, "operation")))
+				last = 0;
 			json_object_put(job);
 			json_object_put(args);
 			if (!running)
@@ -310,16 +325,32 @@ static void *worker(void *opaque)
 			json_object_put(result);
 			next_connect = mono() + 15;
 		}
+		if (!c->transport.poisoned && mono() >= next_standby && !foreground_pending(shared)) {
+			if (controller_standby(c) < 0) {
+				failed(c, "Standby: ");
+				next_standby = mono() + standby_backoff;
+				standby_backoff = standby_backoff < 150 ? standby_backoff * 2 : 300;
+			} else {
+				if (!strncmp(c->error, "Standby: ", 9)) {
+					c->error[0] = 0;
+					controller_publish(c);
+				}
+				standby_backoff = 15;
+				next_standby = mono() + 5;
+			}
+		}
 		if (!c->transport.poisoned &&
 		    (transport_drain(&c->transport) < 0 || sms_process_events(c) < 0))
 			failed(c, "SMS receive: ");
+		if (!c->transport.poisoned && stk_step(c) < 0)
+			failed(c, "SIM toolkit: ");
 		if (!c->transport.poisoned && telemetry_step(c) < 0)
 			failed(c, "Telemetry: ");
 		if (c->transport.session_dead) {
 			exit_status = 1;
 			break;
 		}
-		delay_ms(200);
+		delay_ms(mono() < c->fast_until ? 4 : 200);
 	}
 	atomic_store(&shared->accepting, false);
 	c->want_data = false;

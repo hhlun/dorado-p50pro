@@ -1,0 +1,32 @@
+// Set the clock from the browser when nothing better is available.
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import { access, stat } from 'fs';
+
+/* Left by /etc/hotplug.d/ntp/50-dorado-clock once NTP has set the clock. */
+const SYNCED = '/tmp/dorado-clock-synced';
+
+return {
+	'dorado.clock': {
+		offer: {
+			args: { time: 0 },
+			call: function(request) {
+				const now = time(), offered = request.args.time;
+				if (access(SYNCED))
+					return { result: 'network' };
+				/* The real time is never earlier than the firmware itself. */
+				const built = (stat('/rom/etc/openwrt_release') ?? stat('/etc/openwrt_release'))?.mtime;
+				if (type(offered) != 'int' || !built || offered < built || offered > 4102444800)
+					return { result: 'rejected' };
+				if (offered - now <= 2 && now - offered <= 2)
+					return { result: 'unchanged' };
+				if (system([ 'date', '-s', `@${offered}` ]) != 0)
+					return { result: 'failed' };
+				system([ '/etc/init.d/sysfixtime', 'restart' ]);
+				return { result: 'set' };
+			}
+		}
+	}
+};

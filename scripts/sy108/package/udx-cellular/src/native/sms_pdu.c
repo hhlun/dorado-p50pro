@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static const uint16_t gsm[128] = {
     '@',   0xa3, '$',  0xa5,  0xe8, 0xe9,  0xf9,  0xec,	 0xf2,	0xc7,  '\n',  0xd8,  0xf8,
@@ -297,6 +298,151 @@ static char *unpack7(const unsigned char *p, size_t bytes, unsigned count, unsig
 	return out;
 }
 
+/* Card text is shown as plain text: only line breaks survive of the control set. */
+static size_t put_shown(char *out, uint32_t c)
+{
+	return put_utf8(out, c < 32 && c != '\n' ? ' ' : c);
+}
+
+static size_t put_gsm(char *out, unsigned value, bool *escaped)
+{
+	value &= 127;
+	if (!*escaped && value == 27) {
+		*escaped = true;
+		return 0;
+	}
+	uint32_t c = *escaped ? extension(value) : gsm[value];
+	*escaped = false;
+	return put_shown(out, c);
+}
+
+static size_t put_ucs2(char *out, const unsigned char *p, size_t n)
+{
+	size_t used = 0;
+	for (size_t i = 0; i + 1 < n; i += 2) {
+		uint32_t c = (uint32_t)p[i] << 8 | p[i + 1];
+		if (c == 0xffff)
+			break;
+		if (c >= 0xd800 && c < 0xdc00 && i + 3 < n && (p[i + 2] & 0xfc) == 0xdc) {
+			c = 0x10000 + ((c & 0x3ff) << 10) +
+			    (((uint32_t)p[i + 2] << 8 | p[i + 3]) & 0x3ff);
+			i += 2;
+		} else if (c >= 0xd800 && c < 0xe000)
+			c = 0xfffd;
+		used += put_shown(out + used, c);
+	}
+	return used;
+}
+
+/* SIM alpha identifier (ETSI TS 102 221 annex A): unpacked GSM, or UCS2 in one of
+ * three forms. FF is padding and control characters become spaces. */
+char *sms_alpha_text(const unsigned char *p, size_t n)
+{
+	char *out = malloc(n * 4 + 1);
+	if (!out)
+		return NULL;
+	size_t used = 0;
+	bool escaped = false;
+	if (n && p[0] == 0x80)
+		used = put_ucs2(out, p + 1, n - 1);
+	else if ((n >= 3 && p[0] == 0x81) || (n >= 4 && p[0] == 0x82)) {
+		size_t at = p[0] == 0x81 ? 3 : 4;
+		uint32_t base = at == 3 ? (uint32_t)p[2] << 7 : (uint32_t)p[2] << 8 | p[3];
+		for (size_t end = at + p[1]; at < end && at < n; at++) {
+			if (p[at] & 0x80) {
+				uint32_t c = base + (p[at] & 0x7f);
+				bool valid = c >= 32 && c <= 0xffff && (c < 0xd800 || c > 0xdfff);
+				used += put_utf8(out + used, valid ? c : 0xfffd);
+				escaped = false;
+			} else
+				used += put_gsm(out + used, p[at], &escaped);
+		}
+	} else
+		for (size_t i = 0; i < n && p[i] != 0xff; i++)
+			used += put_gsm(out + used, p[i], &escaped);
+	out[used] = 0;
+	return out;
+}
+
+/* Text string (ETSI TS 102 223, 8.15): a coding byte, then packed septets, unpacked
+ * septets or UCS2. */
+char *sms_text_string(const unsigned char *p, size_t n)
+{
+	size_t used = 0, body = n ? n - 1 : 0;
+	char *out = malloc(body * 5 + 5);
+	if (!out)
+		return NULL;
+	bool escaped = false;
+	unsigned coding = n ? p[0] & 0x0c : 4;
+	if (coding == 8)
+		used = put_ucs2(out, p + 1, body);
+	else if (coding == 4)
+		for (size_t i = 1; i <= body && p[i] != 0xff; i++)
+			used += put_gsm(out + used, p[i], &escaped);
+	else {
+		size_t count = body * 8 / 7;
+		for (size_t i = 0; i < count; i++) {
+			size_t bit = i * 7, at = 1 + bit / 8;
+			unsigned value = p[at] | (at < body ? (unsigned)p[at + 1] << 8 : 0);
+			value = value >> (bit % 8) & 127;
+			/* A carriage return fills up seven spare bits. */
+			if (i + 1 == count && count % 8 == 0 && value == '\r')
+				break;
+			used += put_gsm(out + used, value, &escaped);
+		}
+	}
+	out[used] = 0;
+	return out;
+}
+
+/* The same in reverse, without the coding byte: 0 packed, 4 unpacked, 8 UCS2. */
+int sms_text_encode(const char *text, unsigned dcs, unsigned char *out, size_t size,
+		    int *characters)
+{
+	uint32_t scalars[918];
+	int count = *text ? utf8_scalars(text, scalars) : 0;
+	unsigned char units[512];
+	size_t n = 0;
+	if (count < 0)
+		return -1;
+	for (int i = 0; i < count; i++) {
+		if (n + 4 > sizeof(units))
+			return errorf(CELL_INVALID, "The answer is too long");
+		uint32_t c = scalars[i];
+		if (dcs == 8) {
+			if (c > 0xffff)
+				return errorf(CELL_INVALID, "The SIM card cannot read this character");
+			units[n++] = (unsigned char)(c >> 8);
+			units[n++] = (unsigned char)c;
+			continue;
+		}
+		int code = gsm_code(c);
+		if (code < 0)
+			return errorf(CELL_INVALID, "The SIM card cannot read this character");
+		if (code >= 128)
+			units[n++] = 27;
+		units[n++] = (unsigned char)(code & 127);
+	}
+	*characters = (int)(dcs == 8 ? n / 2 : n);
+	size_t length = dcs ? n : (n * 7 + 7) / 8;
+	if (length > size)
+		return errorf(CELL_INVALID, "The answer is too long");
+	if (dcs) {
+		memcpy(out, units, n);
+		return (int)length;
+	}
+	memset(out, 0, length);
+	for (size_t i = 0; i < n; i++) {
+		size_t bit = i * 7;
+		out[bit / 8] |= (unsigned char)(units[i] << (bit % 8));
+		if (bit % 8 > 1)
+			out[bit / 8 + 1] |= units[i] >> (8 - bit % 8);
+	}
+	if (n % 8 == 7)
+		out[length - 1] |= '\r' << 1;
+	return (int)length;
+}
+
 struct pdu_reader {
 	unsigned char bytes[512];
 	size_t size, offset;
@@ -384,6 +530,17 @@ J *sms_decode(const char *hex)
 		snprintf(stamp, sizeof(stamp), "%04u-%02u-%02u %02u:%02u:%02u", 2000 + v[0], v[1],
 			 v[2], v[3], v[4], v[5]);
 		string(out, "timestamp", stamp);
+		/* The stamp is the sender network's local time; the last octet is its
+		 * offset from UTC in quarters of an hour, with a sign bit. */
+		unsigned quarters = (p[6] & 7) * 10u + (p[6] >> 4);
+		struct tm tm = {.tm_year = (int)v[0] + 100, .tm_mon = (int)v[1] - 1,
+				.tm_mday = (int)v[2], .tm_hour = (int)v[3],
+				.tm_min = (int)v[4], .tm_sec = (int)v[5]};
+		if (v[1] >= 1 && v[1] <= 12 && v[2] >= 1 && v[2] <= 31 && v[3] < 24 &&
+		    v[4] < 60 && v[5] <= 60 && (p[6] >> 4) < 10 && quarters <= 56)
+			integer(out, "sent_at",
+				(int64_t)timegm(&tm) -
+				    (p[6] & 8 ? -1 : 1) * (int64_t)quarters * 900);
 	} else {
 		unsigned vpf = (first >> 3) & 3;
 		if (vpf && !take(&r, vpf == 2 ? 1 : 7))

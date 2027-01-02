@@ -147,6 +147,27 @@ int transport_sms_line(struct transport *t, struct at_channel *channel, const ch
 		queue_event(t, event);
 		return 1;
 	}
+	static const char *const toolkit[][2] = {{"+SPUSATPROCMDIND:", "command"},
+						 {"+SPUSATENDSESSIONIND", "end"},
+						 {"+SPUSATDISPLAY:", "report"},
+						 {"+SPUSATSETUPCALL:", "call"},
+						 {"+SPUSATREFRESH:", "refresh"}};
+	for (size_t i = 0; i < sizeof(toolkit) / sizeof(*toolkit); i++) {
+		size_t skip = strlen(toolkit[i][0]);
+		if (strncmp(line, toolkit[i][0], skip))
+			continue;
+		const char *p = line + skip;
+		p += strspn(p, " :\t\"");
+		size_t n = strcspn(p, " \t\"");
+		/* A card waits for its answer, so a full queue means something is wrong. */
+		if (n <= 1024 && json_object_array_length(t->stk_events) < 16) {
+			J *event = json_object_new_object();
+			string(event, "kind", toolkit[i][1]);
+			json_object_object_add(event, "data", json_object_new_string_len(p, (int)n));
+			json_object_array_add(t->stk_events, event);
+		}
+		return 1;
+	}
 	const char *headers[] = {"+CMT:", "+CDS:", "+SPCMT:"};
 	for (size_t i = 0; i < 3; i++)
 		if (!strncmp(line, headers[i], strlen(headers[i]))) {
@@ -435,6 +456,7 @@ int transport_init(struct transport *t)
 	atomic_init(&t->stopping, false);
 	t->sms_events = json_object_new_array();
 	t->mode_events = json_object_new_array();
+	t->stk_events = json_object_new_array();
 	char *boot = read_text(CELL_BOOT, 64, true);
 	if (!boot || strlen(boot) != 36) {
 		free(boot);
@@ -463,7 +485,10 @@ static char *command_exchange(struct transport *t, const char *command, double s
 		errorf(CELL_UNCERTAIN, "AT stream is uncertain; commands blocked");
 		return NULL;
 	}
-	if (!command || strncmp(command, "AT", 2) || strlen(command) > 256 ||
+	/* Only what goes to the card itself is long. A typed answer may be a PIN. */
+	bool answer = command && !strncmp(command, "AT+SPUSATTERMINAL=", 18);
+	bool apdu = command && !strncmp(command, "AT+CGLA=", 8);
+	if (!command || strncmp(command, "AT", 2) || strlen(command) > (answer || apdu ? 640 : 256) ||
 	    strpbrk(command, "\r\n") || seconds <= 0 || seconds > 200) {
 		errorf(CELL_INVALID, "Invalid internal AT command");
 		return NULL;
@@ -491,7 +516,10 @@ static char *command_exchange(struct transport *t, const char *command, double s
 	if (transport_admit(t) || transport_drain(t))
 		return NULL;
 	snprintf(t->command, sizeof(t->command), "%s",
-		 !strncmp(command, "AT+CGPCO=", 9) ? "AT+CGPCO=<redacted>" : command);
+		 answer				     ? "AT+SPUSATTERMINAL=<redacted>"
+		 : apdu				     ? "AT+CGLA=<redacted>"
+		 : !strncmp(command, "AT+CGPCO=", 9) ? "AT+CGPCO=<redacted>"
+						     : command);
 	if (mark(t, "inflight"))
 		return NULL;
 	char *line = malloc(65537), *response = calloc(65537, 1);
@@ -503,7 +531,7 @@ static char *command_exchange(struct transport *t, const char *command, double s
 	}
 	t->wait_mode = network_mode;
 	json_object_array_del_idx(t->mode_events, 0, json_object_array_length(t->mode_events));
-	char wire[258];
+	char wire[642];
 	snprintf(wire, sizeof(wire), "%s\r", command);
 	if (pdu)
 		t->sms_input_pending = true;
@@ -675,5 +703,6 @@ void transport_close(struct transport *t)
 	t->lock_fd = -1;
 	json_object_put(t->sms_events);
 	json_object_put(t->mode_events);
-	t->sms_events = t->mode_events = NULL;
+	json_object_put(t->stk_events);
+	t->sms_events = t->mode_events = t->stk_events = NULL;
 }

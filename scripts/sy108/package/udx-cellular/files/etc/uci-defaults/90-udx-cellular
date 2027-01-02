@@ -1,5 +1,10 @@
 #!/bin/sh
 #
+# The inbox used to keep 50 messages by default.
+if [ "$(uci -q get udx-cellular.sms.max_count)" = 50 ]; then
+	uci set udx-cellular.sms.max_count=150
+	uci commit udx-cellular
+fi
 if [ -z "$(uci -q get udx-cellular.modem.network_mode)" ]; then
 	uci set udx-cellular.modem.network_mode=nr_lte
 	uci commit udx-cellular

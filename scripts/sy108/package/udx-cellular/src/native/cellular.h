@@ -31,7 +31,7 @@ struct transport {
 	bool sms_input_pending;
 	char boot[37], command[257];
 	struct at_channel channel, notifications;
-	J *sms_events;
+	J *sms_events, *stk_events;
 	bool wait_mode;
 	J *mode_events;
 	double last_log;
@@ -47,7 +47,7 @@ struct controller {
 	 * keeps the retry sequence stable. */
 	char fallback_tried[64];
 	size_t fallback_index;
-	bool want_data, initialized, ims_initialized;
+	bool want_data, initialized, ims_initialized, mode_gave_up;
 	bool nr_events_pending;
 	double nr_events_last;
 	bool radio_restore_pending, restore_radio, restore_data;
@@ -61,6 +61,18 @@ struct controller {
 	double telemetry_due[CELL_TELEMETRY_TASKS];
 	unsigned telemetry_failures[CELL_TELEMETRY_TASKS];
 	char telemetry_sim[48];
+	struct {
+		J *request; /* the command waiting for the user */
+		uint64_t view;
+		double deadline, busy_until, menu_until, retry_at, refresh_due, reset_at, fresh_until;
+		unsigned expiry, failures;
+		bool active, unsaved, reread, opening, restored;
+		char iccid[24];
+	} stk;
+	unsigned sim_channel; /* to the eSIM manager, 0 when closed */
+	double fast_until;
+	double sms_check_due;
+	unsigned sms_check_failures;
 };
 
 int transport_admit(struct transport *t);
@@ -90,6 +102,7 @@ int controller_set_data(struct controller *c, J *session);
 J *controller_disconnect(struct controller *c, bool quiesce);
 J *controller_connect(struct controller *c, unsigned wait_seconds);
 int controller_refresh(struct controller *c);
+int controller_standby(struct controller *c);
 int controller_radio_on(struct controller *c);
 
 struct radio_change {
@@ -116,6 +129,17 @@ int sms_configure(struct controller *c, J *settings);
 J *sms_publish(struct controller *c);
 int sms_process_events(struct controller *c);
 J *sms_refresh(struct controller *c);
+char *sms_alpha_text(const unsigned char *p, size_t n);
+char *sms_text_string(const unsigned char *p, size_t n);
+int sms_text_encode(const char *text, unsigned dcs, unsigned char *out, size_t size,
+		    int *characters);
+J *stk_parse(const char *hex);
+void stk_reset(struct controller *c);
+int stk_step(struct controller *c);
+int stk_validate(const char *operation, J *args);
+J *stk_execute(struct controller *c, const char *operation, J *args);
+int apdu_validate(const char *operation, J *args);
+J *apdu_execute(struct controller *c, const char *operation, J *args);
 J *sms_inbox(J *rows);
 J *receipt_reserve(const char *operation, J *args, J *row, int *result);
 int receipt_finish(J *row);
@@ -154,6 +178,8 @@ J *info_signal(struct controller *c);
 int telemetry_step(struct controller *c);
 int telemetry_publish(struct controller *c);
 J *decode_cells(const char *raw, const char *rat, bool serving);
+int mode_sim_restart(struct controller *c);
+int mode_sim_changed(struct controller *c);
 J *mode_set_nr(struct controller *c, const char *mode);
 int mode_nr_matches(struct controller *c, const char *mode);
 J *mode_execute(struct controller *c, const char *operation, J *args);

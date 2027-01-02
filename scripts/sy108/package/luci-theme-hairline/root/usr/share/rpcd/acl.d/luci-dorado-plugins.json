@@ -1,0 +1,31 @@
+{
+	"luci-dorado-plugins": {
+		"description": "List, install and remove plugins",
+		"read": {
+			"ubus": {
+				"dorado.plugins": [
+					"list"
+				]
+			}
+		},
+		"write": {
+			"cgi-io": [
+				"upload"
+			],
+			"file": {
+				"/tmp/dorado-plugin-*.apk": [
+					"write"
+				]
+			},
+			"ubus": {
+				"dorado.plugins": [
+					"check",
+					"discard",
+					"install",
+					"remove",
+					"restore"
+				]
+			}
+		}
+	}
+}

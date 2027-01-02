@@ -2195,8 +2195,8 @@ index 80d3a804d..e5c550b36 100644
 +};
 +
 +/ {
-+	model = "SY108 UDX710 CPE";
-+	compatible = "sprd,sy108", "sprd,udx710";
++	model = "Soyealink Dorado";
++	compatible = "soyealink,dorado", "sprd,sy108", "sprd,udx710";
 +
 +	/* Installed board RAM; retain the installed memory node path. */
 +	memory: memory@80000000 {

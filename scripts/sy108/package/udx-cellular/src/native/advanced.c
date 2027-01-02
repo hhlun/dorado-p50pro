@@ -459,6 +459,7 @@ J *advanced_execute(struct controller *c, const char *op, J *args)
 		}
 		string(c->config, "network_mode", mode);
 		string(c->config, "nr_capability", nrmode);
+		string(c->status, "mode_error", NULL);
 		goto end;
 	}
 	if (!strcmp(op, "band_lock") ||

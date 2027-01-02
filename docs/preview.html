@@ -708,6 +708,13 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
 
 /* 接口卡片 */
 .iface-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4); align-items: start; }
+/* usbmgmt 占左边整列,wan / wan6 在右边上下排,两边等高 */
+.iface-trio { align-items: stretch; }
+.iface-trio > :first-child { grid-row: span 2; }
+.iface-trio > [data-slot] { display: grid; }
+.iface-trio .iface-card { display: flex; flex-direction: column; }
+.iface-trio .iface-card .hl-kv { flex: 1; }
+.iface-trio .iface-reason { display: flex; flex: 1; align-items: center; min-height: 45px; padding-block: 0; border-bottom: 0; font-size: 14px; }
 .iface-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-6); border-bottom: 1px solid var(--line-soft); }
 .iface-name { display: flex; align-items: center; gap: var(--sp-3); font-weight: 500; }
 .iface-ic { flex: none; width: 24px; height: 24px; margin-left: -2px; color: var(--ink-2); } /* 图形本身有 2px 内边距,左移后和下面的文字对齐 */
@@ -804,6 +811,7 @@ textarea.mono { font-family: var(--mono); font-size: 13px; }
   .hl-nav { display: none; }
   .m-nav-btn { display: inline-grid; }
   .sig-grid, .iface-grid { grid-template-columns: 1fr; }
+  .iface-trio > :first-child { grid-row: auto; }
   .hl-icon-group { gap: var(--sp-2); }
   .hl-icon-btn { width: 40px; height: 40px; }
   .hl-row { flex-wrap: wrap; }
@@ -1065,8 +1073,8 @@ P['status/overview'] = () => `
     + row('临时空间', `<div class="ctl-meter">${meter(2)}</div>`, '在内存里，重启清空 · 已用 1.2 MiB / 99.4 MiB')))}
   <p class="hl-muted tab-note">分区、挂载这类细节请用 SSH 查看(<code>df -h</code>)。</p>
   ${advanced('ov-more', '主机名、型号、固件与内核版本', card(kv([
-    ['主机名', 'ImmortalWrt'], ['型号', 'SY108 UDX710 CPE'], ['架构', 'ARMv8 Processor rev 0'], ['目标平台', 'sprd/udx710'],
-    ['固件', 'Dorado v26 RC1'], ['ImmortalWrt', 'SNAPSHOT r0-78eb1c4'], ['LuCI', 'Master 26.349.10252~5ee584a'], ['内核', '7.3.10'],
+    ['主机名', 'ImmortalWrt'], ['型号', 'Soyealink Dorado'], ['架构', 'ARMv8 Processor rev 0'], ['目标平台', 'sprd/udx710'],
+    ['固件', 'Dorado v29 (6b285d9)'], ['ImmortalWrt', 'SNAPSHOT r0-78eb1c4'], ['LuCI', 'Master 26.349.10252~5ee584a'], ['内核', '7.3.10'],
     ['本地时间', '<span data-live="now"></span>']])), '详细信息')}
 `;
 
@@ -1242,7 +1250,7 @@ P['system/advanced'] = () => `<p class="hl-lead">平时用不到的系统功能�
 
 P['system/maintenance'] = () =>
   section('刷写固件', card(
-    row('当前固件', '<span class="hl-muted">Dorado v26 RC1 · 内核 7.3.10</span>') +
+    row('当前固件', '<span class="hl-muted">Dorado v29 (6b285d9) · 内核 7.3.10</span>') +
     row('固件文件', `<input type="file" id="fwFile" accept=".bin,.img,.tar" hidden>${btn('选择固件…', 'outline', 'data-fw-pick')}`, 'sysupgrade 镜像(.bin)。上传后会先校验格式并显示校验值，确认后才开始刷写')) +
     '<p class="hl-muted tab-note">新固件第一次启动是试运行：起不来会自动回到 Recovery,不会变砖。刷写过程中请勿断电或拔出设备。</p>')
   + section('重启与恢复', card(
@@ -1424,23 +1432,20 @@ P['udx/advanced'] = () => `<p class="hl-lead">平时用不到的硬件功能都�
     `<pre class="mono-box" id="at-out" style="border-top:1px solid var(--line-soft)"><span class="hl-muted">回读结果会显示在这里</span></pre>`))],
   ['IMEI', section('IMEI', card(kv([['IMEI 1', '86••••••••••372'], ['IMEI 2', '86••••••••••380']]) +
     row('写入 IMEI', `<div class="ctl-group">${sel(['IMEI 1', 'IMEI 2'], 'IMEI 1', 'data-nodirty style="width:120px"')}${inp('', '输入 15 位 IMEI', 'text', 'data-nodirty style="width:200px"')}${btn('写入', 'danger', 'data-toast="IMEI Luhn 校验未通过(演示)"')}</div>`, '写入前会做 Luhn 校验;仅在你清楚后果时使用')))],
-  ['平台信息', section('板级信息', card(kv([['型号', 'SY108 UDX710 CPE'], ['板卡名称', 'sprd,sy108'], ['系统', 'ARMv8 Processor rev 0'], ['固件版本', 'ImmortalWrt SNAPSHOT r0-78eb1c4'], ['内核', '7.3.10'], ['目标', 'sprd/udx710']])))
+  ['平台信息', section('板级信息', card(kv([['型号', 'Soyealink Dorado'], ['板卡名称', 'soyealink,dorado'], ['系统', 'ARMv8 Processor rev 0'], ['固件版本', 'Dorado v29 (6b285d9)'], ['内核', '7.3.10'], ['目标', 'sprd/udx710']])))
     + section('平台服务', card(kv([['核心服务', state('运行中')], ['基带服务', state('运行中')], ['CP/NV 错误', '无']])))
     + section('DDR 时钟', card(row('DDR 由固件自动管理', badge('只读'), '这里只做监控，不提供调节') +
       kv([['当前频率', '<span data-live="ddr">1536</span>&nbsp;MHz'], ['可用频率', '384 · 768 · 1024 · 1536 MHz'], ['调节方式', '固件自动(DVFS)']])))
-    + section('启动信息', card(kv([['启动策略', 'A/B · 当前 A'], ['根文件系统', 'squashfs + ubifs overlay'], ['根标记', 'ubi0_21'], ['运行中的系统', 'Dorado v26 RC1']])))
+    + section('启动信息', card(kv([['启动策略', 'A/B · 当前 A'], ['根文件系统', 'squashfs + ubifs overlay'], ['根标记', 'ubi0_21'], ['运行中的系统', 'Dorado v29 (6b285d9)']])))
     + section('UBI 卷', card(table(['卷', '名称', '大小'], [['ubi0_8', 'boot', '13.1 MiB'], ['ubi0_9', 'recovery', '18.0 MiB'], ['ubi0_21', 'rootfs', '40.1 MiB'], ['ubi0_22', 'rootfs_data', '51.0 MiB']], [2])))],
 ]);
 
 /* ---------- 网络:一切面向 USB 口 —— 局域网 · DNS · 防火墙 · 接口 · 网络诊断 · 高级 ---------- */
 /* 接口:正常=墨点、连接中=墨点呼吸、停用=整卡褪色、该连却没连=红。名称对齐真机:usbmgmt(USB)、wan / wan6(蜂窝)、lan(未使用) */
 const IFACES0 = [
-  { n: 'usbmgmt', ic: 'usb', proto: 'USB · 静态地址', st: 'ok', rows: [['设备', 'br-usb'], ['IPv4', '192.168.66.1/24'], ['IPv6', '跟随蜂窝前缀(/64)'], ['收发', '↓ 1.19 GB  ↑ 95.8 MB']] },
-  { n: 'wan', ic: 'cell', proto: '蜂窝 IPv4', st: 'ok', rows: [['设备', 'wwan0'], ['IPv4', '10.82.141.77/30'], ['网关', '10.82.141.78'], ['运行', '<span data-live="uptime"></span>']] },
-  { n: 'wan6', ic: 'cell', proto: '蜂窝 IPv6', st: 'err', reason: '运营商未下发 IPv6 前缀,已重试 3 次',
-    rows: [['设备', 'wwan0'], ['IPv6', '—'], ['网关', '—'], ['运行', '—']],
-    okRows: [['设备', 'wwan0'], ['IPv6', '2409:8a5c:41:2e0::1/64'], ['网关', 'fe80::1'], ['运行', '0h 0m 3s']] },
-  { n: 'lan', ic: 'lan', proto: '未配置协议', st: 'off', rows: [['设备', 'uncm0'], ['IPv4', '—'], ['IPv6', '—'], ['收发', '—']] },
+  { n: 'usbmgmt', ic: 'usb', proto: 'USB · 静态地址', st: 'ok', rows: [['设备', 'br-usb'], ['IPv4', '192.168.66.1/24'], ['IPv6', '跟随蜂窝前缀(/64)'], ['收发', '↓ 1.19 GB  ↑ 95.8 MB'], ['运行', '<span data-live="uptime"></span>']] },
+  { n: 'wan', ic: 'cell', proto: '蜂窝 IPv4', st: 'ok', one: true, rows: [['IPv4', '10.82.141.77/30']] },
+  { n: 'wan6', ic: 'cell', proto: '蜂窝 IPv6', one: true, st: 'err', reason: '运营商未下发 IPv6 前缀，已重试 3 次', rows: [['IPv6', '—']], okRows: [['IPv6', '2409:8a5c:41:2e0::1/64']] },
 ];
 let IFACES = [];
 const ST_TEXT = { ok: '已连接', pending: '连接中', off: '已停用', err: '未连接' };
@@ -1451,9 +1456,9 @@ const ifaceCard = f => {
     + btn('编辑', '', `data-toast="编辑 ${f.n}(演示,未做弹窗)"`) + btn(name, 'primary', `data-if="${act}"${f.st === 'pending' ? ' disabled' : ''}`);
   return `<div class="hl-card iface-card ${f.st === 'off' ? 'hl-faded' : ''}" data-iface="${f.n}">
     <div class="iface-head"><div class="iface-name"><span class="iface-ic">${IC[f.ic] || IC.lan}</span><span>${f.n}<br><small class="hl-muted">${f.proto}</small></span></div>${state(ST_TEXT[f.st], f.st === 'ok' ? '' : f.st)}</div>
-    ${f.st === 'err' ? `<div class="iface-reason">${f.reason}</div>` : ''}${kv(f.st === 'ok' ? f.rows : f.rows.filter(x => x[1] !== '—'))}<div class="iface-foot hl-keep">${acts}</div></div>`;
+    ${f.st === 'err' ? `<div class="iface-reason">${f.reason}</div>` : ''}${f.one && f.st === 'err' ? '' : kv(f.st === 'ok' || f.one ? f.rows : f.rows.filter(x => x[1] !== '—'))}<div class="iface-foot hl-keep">${acts}</div></div>`;
 };
-P['network/network'] = () => `<div class="iface-grid" style="margin-top:var(--sp-10)">${(IFACES = structuredClone(IFACES0)).map(ifaceCard).join('')}</div>
+P['network/network'] = () => `<div class="iface-grid iface-trio" style="margin-top:var(--sp-10)">${(IFACES = structuredClone(IFACES0)).map(ifaceCard).join('')}</div>
      <div class="hl-actions" style="margin-top:var(--sp-5)">${btn('添加接口…', 'outline', 'data-toast="演示页面未实现"')}</div>
      <p class="hl-muted tab-note">IPv6 默认开启，不单独设开关;用不到的话，停用 wan6 就行。</p>`
   + advanced('adv-if', '网络设备、IPv6 ULA 前缀、数据包引导', tabs([

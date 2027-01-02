@@ -1,0 +1,6 @@
+# Factory plugins the owner removed come back with every new system image; take them out again.
+for f in /etc/dorado/removed-plugins/*; do
+	[ -e "$f" ] || continue
+	apk del "${f##*/}" >/dev/null 2>&1 || logger -t dorado-plugins "cannot remove ${f##*/}"
+done
+exit 0

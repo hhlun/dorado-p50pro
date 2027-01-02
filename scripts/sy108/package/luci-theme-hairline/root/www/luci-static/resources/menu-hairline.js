@@ -13,6 +13,11 @@ const ICONS = { status: IC.status, system: IC.system, udx: IC.udx, network: IC.n
 const EXTRA = { 'network/dhcp': 'DHCP 全部选项', 'network/dns-full': 'DNS 全部选项', 'status/nftables': '防火墙实际规则', 'system/leds': 'LED', 'system/admin/uhttpd': '网页服务' };
 const TITLES = { 'status/overview': '状态' };
 const smsHistory = rpc.declare({ object: 'udx.cellular', method: 'sms_history_status', expect: { '': {} } });
+/* 壳子断电会丢时间:登录后把浏览器的时间报给它,由它判断可不可信、要不要用 */
+const offerClock = rpc.declare({ object: 'dorado.clock', method: 'offer', params: ['time'] });
+
+/* 在插件卡片里打开 */
+const EMBED = 'embed' in document.documentElement.dataset;
 
 let NAV = [], ALL = [], here = '';
 const link = p => L.url('admin/' + p);
@@ -104,6 +109,7 @@ function buildShell() {
 		<button class="hl-btn" id="sbView" hidden>查看</button><button class="hl-btn hl-btn-danger" id="sbRevert" hidden>撤销</button><button class="hl-btn hl-btn-danger" id="sbReset">重置</button><button class="hl-btn" id="sbSave">保存</button><button class="hl-btn hl-btn-primary" id="sbApply">保存并应用</button></div>
 	<div class="hl-savebar sms-cap" id="smscap" role="status"><span class="hl-savebar-text"><span class="hl-savebar-dot sms-dot"></span><span id="smscapText"></span></span><button class="hl-btn hl-btn-primary" id="smscapGo">查看</button></div>
 	<div class="hl-toast" id="toast" role="status"><span></span></div>
+	<div class="overlay" id="plug" data-lock="true"><div class="plug-card" role="dialog" aria-modal="true"><div class="plug-head"><h3></h3><button type="button" class="hl-icon-btn" aria-label="关闭" data-close>${IC.x}</button></div></div></div>
 	<div class="overlay" id="dlg"></div>
 	<div class="overlay" id="pal"><div class="palette"><div class="palette-in">${IC.search}<input id="palIn" placeholder="搜索页面…" autocomplete="off"><kbd>Esc</kbd></div><div class="palette-list" id="palList"></div></div></div>
 	<div class="overlay" id="msheet"><div class="m-sheet" id="msheetIn"></div></div>`);
@@ -132,7 +138,7 @@ function bindShell() {
 	const renderPal = () => {
 		const q = palIn.value.trim().toLowerCase(), hits = ALL.filter(x => !q || (x.title + x.sec + x.path + (x.words || '')).toLowerCase().includes(q));
 		act = Math.min(act, Math.max(hits.length - 1, 0));
-		palList.innerHTML = hits.length ? hits.map((x, i) => `<a href="${link(x.path)}" class="${i === act ? 'is-active' : ''}"><span>${esc(x.title)}</span><span>${esc(x.sec)}</span></a>`).join('') : '<div class="palette-empty">没有匹配的页面</div>';
+		palList.innerHTML = hits.length ? hits.map((x, i) => `<a href="${x.href || link(x.path)}" class="${i === act ? 'is-active' : ''}"><span>${esc(x.title)}</span><span>${esc(x.sec)}</span></a>`).join('') : '<div class="palette-empty">没有匹配的页面</div>';
 	};
 	const openPal = () => { palIn.value = ''; act = 0; renderPal(); hl.openOverlay(pal); setTimeout(() => palIn.focus(), 30); };
 	$('#searchBtn').onclick = openPal;
@@ -152,30 +158,50 @@ function bindShell() {
 	[$('#dlg'), pal].forEach(o => o.addEventListener('mousedown', e => { if (e.target === o) hl.closeOverlay(o); }));
 	document.addEventListener('keydown', e => {
 		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); pal.dataset.open === 'true' ? hl.closeOverlay(pal) : openPal(); }
-		if (e.key === 'Escape') { $$('.overlay[data-open="true"]').forEach(hl.closeOverlay); hidePop(); }
+		if (e.key === 'Escape') {
+			const open = $$('.overlay[data-open="true"]:not(#plug)'); open.forEach(hl.closeOverlay); hidePop();
+			if (!open.length && !e.defaultPrevented) EMBED ? parent.postMessage('dorado-plugin-close', location.origin) : hl.plugin.close();
+		}
 	});
 	$('#smscap').addEventListener('click', e => { hl.session.set(CAP, '1'); if (e.target.closest('#smscapGo')) location.href = link('udx/sms'); else smsShow(); });
 }
 
 /* 搜索时多认几个词 */
 const WORDS = { 'network/lan': 'dhcp ip 地址 租约 网关', 'network/firewall': '端口转发 dmz nat ping', 'network/advanced': '路由 route', 'network/network': 'wan wan6 usb mtu', 'system/admin': '密码 ssh 公钥', 'system/system': '主机名 时区 ntp 语言',
-	'system/advanced': '启动项 计划任务 定时重启 挂载 插件 公钥 cron', 'system/maintenance': '刷机 固件 升级 重启 recovery 备份 恢复出厂', 'udx/cellular': 'apn 漫游 飞行模式 信号 sim', 'udx/bands': '锁频 锁小区 运营商', 'udx/usb': 'ncm rndis ecm acm', 'udx/advanced': 'at imei ddr ubi', 'status/realtime': '流量 进程 连接 温度 cpu', 'status/syslog': 'dmesg 内核日志' };
+	'system/plugins': '安装 卸载 apk 软件包 esim', 'system/advanced': '启动项 计划任务 定时重启 挂载 公钥 cron', 'system/maintenance': '刷机 固件 升级 重启 recovery 备份 恢复出厂', 'udx/cellular': 'apn 漫游 飞行模式 信号 sim', 'udx/bands': '锁频 锁小区 运营商', 'udx/usb': 'ncm rndis ecm acm', 'udx/advanced': 'at imei ddr ubi', 'status/realtime': '流量 进程 连接 温度 cpu', 'status/syslog': 'dmesg 内核日志' };
 
 function init(tree) {
 	const req = L.env.requestpath || []; here = req.slice(1).join('/'); const node = tree.children?.admin;
+	/* 导航栏只放系统自己的页面,别的软件包带来的都归「插件」 */
+	const own = p => p.action?.type === 'view' && /^hl\//.test(p.action.path);
 	NAV = ui.menu.getChildren(node).filter(n => n.title && n.name !== 'logout').map(n => ({ id: n.name, label: _(n.title),
-		pages: ui.menu.getChildren(n).filter(p => p.title).map(p => ({ name: p.name, path: `${n.name}/${p.name}`, title: _(p.title) })) })).filter(s => s.pages.length);
+		pages: ui.menu.getChildren(n).filter(p => p.title && own(p)).map(p => ({ name: p.name, path: `${n.name}/${p.name}`, title: _(p.title) })) })).filter(s => s.pages.length);
 	ALL = NAV.flatMap(s => s.pages.map(p => ({ ...p, sec: s.label, words: WORDS[p.path] })));
+	Object.entries(node?.children || {}).forEach(([id, n]) => id !== 'logout' && ui.menu.getChildren(n).filter(p => p.title && !own(p)).forEach(p => {
+		const path = `${id}/${p.name}`; ALL.push({ path, title: _(p.title), sec: '插件', href: link('system/plugins') + '#' + path }); }));
 	/* 访问的是目录(如 admin/status)时,以实际落到的页面为准 */
 	if (!ALL.some(p => p.path === here) && L.env.dispatchpath) { const d = L.env.dispatchpath.slice(1).join('/'); if (ALL.some(p => p.path === d)) here = d; }
 	const sec = NAV.find(s => s.id === here.split('/')[0]), pg = ALL.find(p => p.path === here) || ALL.find(p => here.startsWith(p.path + '/'));
 	const title = EXTRA[here] || pg?.title || document.title.split(' | ')[1] || '';
 	$('#crumb').innerHTML = `${esc(sec?.label || '')}${IC.chev}${esc(title)}`; $('#pageTitle').textContent = TITLES[here] || title;
 	buildShell(); hl.initBar(); bindShell(); placeIndicator();
+	/* 卡片里的插件有几页:它的页面可能放在菜单任何地方,名单由插件页给 */
+	if (EMBED) {
+		const at = L.env.dispatchpath?.slice(1).join('/'), find = path => path.split('/').reduce((n, k) => n && ui.menu.getChildren(n).find(c => c.name === k), node);
+		const kids = (parent.doradoPages?.() || []).map(path => [path, find(path)]).filter(([, n]) => n?.title);
+		const on = kids.map(k => k[0]).filter(p => [here, at].some(h => h === p || h?.startsWith(p + '/'))).sort((a, b) => b.length - a.length)[0];
+		if (kids.length > 1) { const t = $('#tabmenu'); t.className = 'hl-chips'; t.style.display = ''; t.innerHTML = kids.map(([path, n]) => `<a class="hl-chip" role="tab" aria-selected="${path === on}" href="${link(path)}">${esc(_(n.title))}</a>`).join(''); }
+		/* LuCI 自带的表单不走胶囊:改过又没点保存,关卡片前要问一句 */
+		document.addEventListener('widget-change', e => { if (e.target.closest('.cbi-map')) window.doradoEdited = true; });
+		document.addEventListener('click', e => { if (e.target.closest('.cbi-page-actions')) window.doradoEdited = false; }, true);
+		return;
+	}
+	window.doradoPages = () => hl.plugin.pages;
 	/* 第三方插件页面的三级标签 */
 	const l3 = sec && node.children[sec.id]?.children?.[here.split('/')[1]];
 	if (l3 && here.split('/').length > 2) { const kids = ui.menu.getChildren(l3).filter(k => k.title);
 		if (kids.length > 1) { const t = $('#tabmenu'); t.className = 'hl-chips'; t.style.display = ''; t.innerHTML = kids.map(k => `<a class="hl-chip" role="tab" aria-selected="${here.split('/')[2] === k.name}" href="${link(here.split('/').slice(0, 2).join('/') + '/' + k.name)}">${esc(_(k.title))}</a>`).join(''); } }
+	if (hl.session.get('dorado-clock') !== L.env.sessionid) offerClock(Math.floor(Date.now() / 1000)).then(() => hl.session.set('dorado-clock', L.env.sessionid)).catch(() => {});
 	if (NAV.some(s => s.id === 'udx') && here !== 'udx/sms') { smsPoll(); poll.add(smsPoll, 15); }
 }
 

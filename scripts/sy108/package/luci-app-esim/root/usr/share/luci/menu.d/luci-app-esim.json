@@ -1,0 +1,15 @@
+{
+	"admin/plugins/esim": {
+		"title": "eSIM",
+		"description": "管理小白卡里的号码",
+		"action": {
+			"type": "view",
+			"path": "esim/main"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-esim"
+			]
+		}
+	}
+}
