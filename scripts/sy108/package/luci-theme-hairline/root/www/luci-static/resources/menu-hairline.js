@@ -168,7 +168,7 @@ function bindShell() {
 
 /* 搜索时多认几个词 */
 const WORDS = { 'network/lan': 'dhcp ip 地址 租约 网关', 'network/firewall': '端口转发 dmz nat ping', 'network/advanced': '路由 route', 'network/network': 'wan wan6 usb mtu', 'system/admin': '密码 ssh 公钥', 'system/system': '主机名 时区 ntp 语言',
-	'system/plugins': '安装 卸载 apk 软件包 esim', 'system/advanced': '启动项 计划任务 定时重启 挂载 公钥 cron', 'system/maintenance': '刷机 固件 升级 重启 recovery 备份 恢复出厂', 'udx/cellular': 'apn 漫游 飞行模式 信号 sim', 'udx/bands': '锁频 锁小区 运营商', 'udx/usb': 'ncm rndis ecm acm', 'udx/advanced': 'at imei ddr ubi', 'status/realtime': '流量 进程 连接 温度 cpu', 'status/syslog': 'dmesg 内核日志' };
+	'system/plugins': '安装 卸载 apk 软件包 esim euicc 小白卡', 'system/advanced': '启动项 计划任务 定时重启 挂载 公钥 cron', 'system/maintenance': '刷机 固件 升级 重启 recovery 备份 恢复出厂', 'udx/cellular': 'apn 漫游 飞行模式 信号 sim', 'udx/bands': '锁频 锁小区 运营商', 'udx/usb': 'ncm rndis ecm acm', 'udx/advanced': 'at imei ddr ubi', 'status/realtime': '流量 进程 连接 温度 cpu', 'status/syslog': 'dmesg 内核日志' };
 
 function init(tree) {
 	const req = L.env.requestpath || []; here = req.slice(1).join('/'); const node = tree.children?.admin;

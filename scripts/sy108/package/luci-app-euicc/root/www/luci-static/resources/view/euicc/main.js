@@ -3,11 +3,11 @@
 'require hl';
 
 /* eSIM 卡里的号码:列表、启用、改名、删除,以及用激活码写进新号码。
-   卡上的事都由后台 dorado.esim 做;名字来自卡片和运营商,一律转义 */
+   卡上的事都由后台 dorado.euicc 做;名字来自卡片和运营商,一律转义 */
 const { card, row, section, advanced, btn, state, kv, esc, $ } = hl;
 const ERR = [[/^busy/, '卡正忙着，请稍等几秒再试'], [/not running/, '蜂窝服务还没就绪，请稍后再试'], [/confirmation|prepare_download/, '运营商要求确认码，请检查有没有填、填得对不对'], [/initiate_authentication/, '连不上运营商的服务器，请确认壳子能上网、激活码没输错'],
 	[/authenticate_client/, '运营商没有同意，激活码可能已经用过或过期'], [/get_bound/, '运营商没有给出号码，激活码可能已经用过，或者确认码不对'], [/load_bound/, '写卡没有成功，可能是空间不够，或卡里已有这个号码'], [/matching_id|activation code/, '激活码格式不对'], [/interrupted/, '写到一半中断了，请重新打开本页看看号码在不在'], [/^cellular/, 'SIM 卡没有回应，请稍后再试']];
-const call = (method, params = []) => { const f = rpc.declare({ object: 'dorado.esim', method, params, expect: { '': {} } });
+const call = (method, params = []) => { const f = rpc.declare({ object: 'dorado.euicc', method, params, expect: { '': {} } });
 	return (...a) => f(...a).then(r => { if (r.error && r.state === undefined && r.present === undefined) throw new Error(say(r.error)); return r; }); };
 const say = e => { const x = ERR.find(([k]) => k.test(e)); return x ? x[1] : String(e); };
 const api = { load: call('load'), network: call('network'), progress: call('progress'), download: call('download', ['code', 'confirm']), accept: call('accept'), decline: call('decline'), notify: call('notify'),
@@ -28,14 +28,14 @@ const online = async () => {
 const parts = c => c.trim().split('$'), needsCode = c => parts(c)[4] === '1';
 
 /* 二维码只在浏览器里识别;识别程序用到时才载入 */
-const loadQR = () => window.esimQR ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = L.resource('esim/qr.js'); s.onload = ok; s.onerror = no; document.head.append(s); });
+const loadQR = () => window.euiccQR ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = L.resource('euicc/qr.js'); s.onload = ok; s.onerror = no; document.head.append(s); });
 async function readQR(file) {
 	const [img] = await Promise.all([createImageBitmap(file), loadQR()]);
 	for (const side of [1000, 2000, 500]) {
 		const k = Math.min(1, side / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k)), pad = 24;
 		const cv = document.createElement('canvas'); cv.width = w + pad * 2; cv.height = h + pad * 2;
 		const c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(img, pad, pad, w, h);
-		try { return window.esimQR.decodeQR(c.getImageData(0, 0, cv.width, cv.height)); } catch (e) { /* 换个大小再认 */ }
+		try { return window.euiccQR.decodeQR(c.getImageData(0, 0, cv.width, cv.height)); } catch (e) { /* 换个大小再认 */ }
 	}
 	throw new Error('no code');
 }
@@ -43,11 +43,11 @@ async function readQR(file) {
 return hl.page({
 	load: () => Promise.all([api.load().catch(e => ({ present: true, error: e.message })), L.resolveDefault(api.progress(), {})]),
 	html(pg, [d]) {
-		if (!d.present) return section('号码', card('<div class="hl-row"><span class="hl-muted">现在插的不是 eSIM 卡</span></div>'));
+		if (!d.present) return section('号码', card('<div class="hl-row"><span class="hl-muted">现在插的不是能写入 eSIM 的实体卡</span></div>'));
 		return `<div class="hl-collapse" id="es-new" data-collapsed="true"><div>${section('添加号码', card('<div id="esAdd"></div>'))}</div></div>`
 			+ section('号码', card('<div id="esL"></div>'), btn('添加号码', 'primary', 'id="esNew" data-collapse="es-new" aria-expanded="false"'))
 			+ hl.note('切换号码只要几秒，不用重启，切换时会断网一下。')
-			+ advanced('adv-esim', '芯片信息、运营商通知', card('<div id="esI"></div>'));
+			+ advanced('adv-euicc', '芯片信息、运营商通知', card('<div id="esI"></div>'));
 	},
 	bind(root, [d0, job], pg) {
 		if (!d0.present) return;

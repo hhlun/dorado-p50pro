@@ -1,9 +1,9 @@
 {
-	"luci-app-esim": {
-		"description": "Manage the numbers on an eSIM card",
+	"luci-app-euicc": {
+		"description": "Manage the numbers on a removable eUICC card",
 		"read": {
 			"ubus": {
-				"dorado.esim": [
+				"dorado.euicc": [
 					"load",
 					"network",
 					"progress"
@@ -12,7 +12,7 @@
 		},
 		"write": {
 			"ubus": {
-				"dorado.esim": [
+				"dorado.euicc": [
 					"download",
 					"accept",
 					"decline",

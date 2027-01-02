@@ -31,7 +31,7 @@
 #ifndef LPAC
 #define LPAC "/usr/lib/lpac"
 #endif
-#define RUN "/var/run/dorado-esim"
+#define RUN "/var/run/dorado-euicc"
 #define STATE RUN "/job.json"   /* the download the page is watching */
 #define ANSWER RUN "/answer"    /* "y" or "n" to the preview */
 #define LOCK RUN "/lock"	/* the card has one user at a time */
