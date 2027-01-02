@@ -1,0 +1,15 @@
+{
+	"admin/plugins/euicc": {
+		"title": "eUICC 管理",
+		"description": "管理能写入 eSIM 的实体卡（如小白卡）",
+		"action": {
+			"type": "view",
+			"path": "euicc/main"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-euicc"
+			]
+		}
+	}
+}

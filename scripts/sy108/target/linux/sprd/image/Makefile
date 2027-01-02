@@ -8,7 +8,7 @@ define Image/Prepare
 	$(LN) /var/run $(TARGET_DIR)/run
 	$(if $(CONFIG_SY108_RECOVERY),$(INSTALL_BIN) $(GENERIC_PLATFORM_DIR)/other-files/init $(TARGET_DIR)/init)
 	# Factory plugins can be put back after they were removed.
-	$(if $(CONFIG_PACKAGE_luci-app-esim),$(INSTALL_DIR) $(TARGET_DIR)/usr/share/dorado/plugins && $(INSTALL_DATA) $(PACKAGE_DIR_ALL)/luci-app-esim-*.apk $(TARGET_DIR)/usr/share/dorado/plugins/)
+	$(if $(CONFIG_PACKAGE_luci-app-euicc),$(INSTALL_DIR) $(TARGET_DIR)/usr/share/dorado/plugins && $(INSTALL_DATA) $(PACKAGE_DIR_ALL)/luci-app-euicc-*.apk $(TARGET_DIR)/usr/share/dorado/plugins/)
 	# Nobody publishes packages for cortex-a55. Those for cortex-a53 run on it as they are;
 	# there are none for this target, and no video feed.
 	if [ -f $(TARGET_DIR)/etc/apk/repositories.d/distfeeds.list ]; then \
