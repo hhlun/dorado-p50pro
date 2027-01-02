@@ -9,13 +9,13 @@ const reasons = {
 	ready: '请确认当前卡是 giffgaff，归属网不能唯一识别品牌。',
 	sim: '未识别到支持的英国归属网。', data: '请先关闭移动数据和数据漫游。',
 	network: '请等待中国大陆 4G 漫游注册。', usb: '请使用 NCM 连接。',
-	apn: '请检查 APN。', used: '本次开机已有流量，已暂停执行。',
-	offload: '请先关闭转发流量卸载。', tools: '请检查系统依赖和防火墙。',
+	apn: '请检查 APN。', used: '本次开机已有流量，请重启壳子后再试。',
+	offload: '请先关闭硬件流量卸载。', recovery: '开机恢复未启用，请重新安装插件。', tools: '请检查系统依赖和防火墙。',
 	busy: '任务执行中，请稍后刷新。', failed: '启动失败，请刷新状态。'
 };
 const results = {
 	idle: '尚未执行', pending: '正在执行', ok: '下载完成，请到运营商账户核对消费。',
-	unsafe: '未确认恢复，请用 ADB 检查数据、漫游和防火墙。',
+	unsafe: '未确认恢复，请重启壳子并检查移动数据和漫游开关。',
 	failed: '未完成，请检查注册和拨号。', trace: '出口查询失败。',
 	country: '未确认英国出口，已停止。', download: '下载失败。', limit: '已触发保护。'
 };
@@ -29,7 +29,7 @@ return hl.page({
 			row(btn('刷新状态', '', 'id="ggRefresh"'), btn('执行一次', 'primary', 'id="ggStart"'))
 		)) + note('查询出口也会产生费用。仅英国出口下载。执行时暂停互联网转发，请保持供电，不要切换 SIM 或卸载插件。');
 	},
-	bind(root, initial) {
+	bind(root, initial, pg) {
 		const go = $('#ggStart', root), service = $('#ggService', root);
 		let current = initial;
 		function show(s) {
@@ -45,5 +45,6 @@ return hl.page({
 			return start('GG120', service.value).then(show);
 		});
 		show(initial);
+		pg.poll(() => current.result === 'pending' ? status().then(show) : undefined, 3);
 	}
 });

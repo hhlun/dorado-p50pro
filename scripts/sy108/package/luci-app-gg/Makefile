@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-gg
 PKG_VERSION:=2
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
 
@@ -31,7 +31,10 @@ endef
 
 define Package/luci-app-gg/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd reload
+[ -n "$${IPKG_INSTROOT}" ] || {
+	/etc/init.d/gg-restore enable || exit 1
+	/etc/init.d/rpcd reload
+}
 exit 0
 endef
 

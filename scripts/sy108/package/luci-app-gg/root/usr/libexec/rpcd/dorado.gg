@@ -17,6 +17,7 @@ safe(){
  ! ip addr show wwan0 | grep -q 'inet '
 }
 check(){
+ [ -x /etc/rc.d/S09gg-restore ] && [ /etc/rc.d/S09gg-restore -ef /etc/init.d/gg-restore ] || { echo recovery; return; }
  for tool in curl nft jsonfilter setsid ip ubus uci; do command -v "$tool" >/dev/null || { echo tools; return; }; done
  safe || { echo data; return; }
  case "$(field imsi)" in 23410*) ;; *) echo sim; return;; esac
@@ -27,7 +28,7 @@ check(){
  [ "$(bytes)" = 0 ] || { echo used; return; }
  nft list table inet gguard >/dev/null 2>&1 && { echo busy; return; }
  rules=$(nft list ruleset) || { echo tools; return; }
- printf %s "$rules" | grep -Eq "flowtable |flow add @" && { echo offload; return; }
+ printf %s "$rules" | grep -Eq "flags[[:space:]]+offload" && { echo offload; return; }
  echo ready
 }
 state(){ echo "$1" >state.new && mv state.new state; }
@@ -69,15 +70,20 @@ if [ "$1" = guard ]; then
  nft add rule inet gguard inbound iifname br-usb accept
  for n in $(seq 1 15); do call disconnect '{}' && break; sleep 1; done
  for n in $(seq 1 15); do call policy '{"automatic_connect":false,"roaming":false}' && break; sleep 1; done
- sleep 2
+ for n in $(seq 1 30); do
+  if safe; then
+   bytes >total
+   if nft delete table inet gguard; then
+    rm -f /etc/gg-restore.pending
+    state "$(cat lock/end 2>/dev/null || echo limit)"
+    mv lock "finished-$$"
+    exit 0
+   fi
+  fi
+  sleep 1
+ done
  bytes >total
-
  state unsafe
- if safe && nft delete table inet gguard; then
-  rm -f /etc/gg-restore.pending
-  state "$(cat lock/end 2>/dev/null || echo limit)"
-  mv lock "finished-$$"
- fi
  exit
 fi
 [ "$1" = worker ] && [ -d lock ] || exit 1
@@ -90,6 +96,14 @@ dest=162.159.140.220
 trace=1.1.1.1
 nft -f - <<EOF || exit 4
 table inet gguard {
+ # Run before fw4's software flowtable (priority 0), even for existing flows.
+ # Keep local management, ARP and DHCP. Forwarding is still denied below.
+ chain lan_guard {
+ type filter hook ingress device uncm0 priority -310; policy accept;
+ fib daddr type { local, broadcast, multicast } accept
+ ip6 daddr { fe80::/10, ff02::/16 } accept
+ meta protocol { ip, ip6 } counter drop
+ }
  chain fw {
  type filter hook forward priority -310; policy drop;
  counter drop
