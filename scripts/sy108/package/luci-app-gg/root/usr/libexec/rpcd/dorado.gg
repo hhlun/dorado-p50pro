@@ -78,6 +78,7 @@ if [ "$1" = guard ]; then
  nft list table inet gguard
  nft flush chain inet gguard out
  nft flush chain inet gguard inbound
+ nft add rule inet gguard out oifname br-usb icmpv6 type nd-router-advert drop
  nft add rule inet gguard out oifname lo accept
  nft add rule inet gguard out oifname br-usb accept
  nft add rule inet gguard inbound iifname lo accept
@@ -125,6 +126,7 @@ table inet gguard {
  }
  chain out {
  type filter hook output priority -310; policy drop;
+ oifname "br-usb" icmpv6 type nd-router-advert drop
  oifname { "lo", "br-usb" } accept
  oifname "wwan0" ip daddr $trace tcp sport 48931 tcp dport 443 counter accept
  oifname "wwan0" ip daddr $dest tcp sport 48932 tcp dport 443 counter accept
