@@ -6,10 +6,10 @@
 const { card, row, rowStack, section, advanced, tabs, btn, esc, IC, $, $$ } = hl;
 const PEND = 'udx-sms-pending-request', who = r => r.peer || r.number || '未知号码', body = r => r.text ?? r.binary_hex ?? r.decode_error ?? '';
 const key = r => r.id != null ? String(r.id) : r.index + ':' + r.pdu_sha256, get = () => Promise.all([L.resolveDefault(udx.getHistory(), {}), L.resolveDefault(udx.getSMS(), {})]);
-function when(r) { const t = r.timestamp || r.received_at; if (t == null) return ''; const d = new Date(typeof t === 'number' ? t * 1000 : t); return isNaN(d) ? String(t) : `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '-'}${hl.pad(d.getMonth() + 1)}-${hl.pad(d.getDate())} ${hl.pad(d.getHours())}:${hl.pad(d.getMinutes())}`; }
+function when(r) { const t = r.sent_at || r.timestamp || r.received_at; if (t == null) return ''; const d = new Date(typeof t === 'number' ? t * 1000 : t); return isNaN(d) ? String(t) : `${d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '-'}${hl.pad(d.getMonth() + 1)}-${hl.pad(d.getDate())} ${hl.pad(d.getHours())}:${hl.pad(d.getMinutes())}`; }
 const SENT = { complete: '已提交给基带', sent: '已提交给基带', failed: '发送失败', pending: '等待确认', uncertain: '结果不确定' };
 const line = (r, f) => `<label class="sms-row"><input type="checkbox" class="hl-check" data-k="${esc(key(r))}"><div class="sms-body"><div class="sms-meta"><span class="sms-from">${esc(who(r))}</span><span class="sms-time">${f === 'sent' && r.state && r.state !== 'complete' ? esc(SENT[r.state] || r.state) + ' · ' : ''}${esc(when(r))}</span></div><div class="sms-text">${esc(body(r)).replace(/\n/g, '<br>')}</div></div></label>`;
-const pane = (f, tools) => card(`<div class="toolbar"><span class="count" data-count="${f}">正在读取…</span><div class="hl-row-flex">${tools}${btn('删除所选', 'danger', `data-del="${f}"`)}</div></div><div data-list="${f}"></div>`);
+const pane = (f, tools) => card(`<div class="toolbar"><div class="hl-row-flex"><span class="count" data-count="${f}">正在读取…</span>${f === 'inbox' ? '<span class="hl-tip" id="sCard" role="status" hidden></span>' : ''}</div><div class="hl-row-flex">${tools}${btn('删除所选', 'danger', `data-del="${f}"`)}</div></div><div data-list="${f}"></div>`);
 
 return hl.page({
 	load: get,
@@ -19,7 +19,7 @@ return hl.page({
 				+ row('<span id="sRes" class="hl-muted"></span>', `<div class="ctl-group">${btn('检查发送结果', 'ghost', 'id="sChk"')}${btn(IC.send.replace('<svg', '<svg width="16" height="16"') + ' 发送', 'primary', 'id="sGo"')}</div>`))) + '</div></div>'
 			+ section('收发记录', tabs([['收件箱', pane('inbox', btn('收取', 'ghost', 'id="sPull" title="让基带重新读一次短信"'))], ['已发送', pane('sent', '')], ['基带存储', pane('store', '')]]), btn('写短信', 'primary', 'id="sNew" data-collapse="sms-new" aria-expanded="false"'))
 			+ advanced('adv-sms', '数量上限、存储位置、清空', card(
-				row('收件箱上限', pg.inp(v(String(s.max_count || 50)), { input: 'number', type: 'range(10,150)', required: true, attr: 'id="sMax"' }), '10 到 150 条，满了自动删最旧的') +
+				row('收件箱上限', pg.inp(v(String(s.max_count || 150)), { input: 'number', type: 'range(10,150)', required: true, attr: 'id="sMax"' }), '10 到 150 条，满了自动删最旧的') +
 				row('已发送上限', pg.inp(v(String(s.max_sent_count || 10)), { input: 'number', type: 'range(1,50)', required: true, attr: 'id="sMaxS"' }), '1 到 50 条') +
 				row('存储位置', pg.sel(v(s.direct_receive ? '1' : '0'), [['0', '基带存储'], ['1', '直接接收']], { attr: 'id="sDir"' }), '直接接收:短信不经过基带存储，直接交给系统') +
 				['inbox:收件箱', 'sent:已发送', 'store:基带存储'].map(x => x.split(':')).map(([f, n]) => row(`清空${n}`, btn('清空…', 'danger', `data-clear="${f}" data-name="${n}"`))).join('')));
@@ -36,14 +36,18 @@ return hl.page({
 			if (marking || document.hidden) return; marking = true;
 			for (const r of rows.inbox.filter(x => !x.read && x.id != null && !tried.has(x.id))) { tried.add(r.id); await udx.execute('sms_mark_read', { id: r.id }).catch(e => console.warn('sms_mark_read', e)); }
 			marking = false; };
+		/* SIM 卡腾过位置:每次登录只提醒一次,要等人真的看着收件箱才出现,闪几下就消失 */
+		const tip = $('#sCard', root), cardTip = k => {
+			const id = L.env.sessionid; if (!k || document.hidden || tip.closest('.tabpanel')?.hidden || hl.session.get('dorado-sms-card') === id) return;
+			hl.session.set('dorado-sms-card', id); tip.textContent = `SIM 卡仅留最近 ${k.kept} 条`; tip.hidden = false; setTimeout(() => { tip.hidden = true; }, 8000); };
 		const paint = ([h, s]) => {
-			Object.assign(rows, { inbox: h.inbox || [], sent: h.sent || [], store: s.messages || [] }); const ts = r => { const t = r.timestamp || r.received_at; return typeof t === 'number' ? t : Date.parse(t) / 1000 || 0; };
+			Object.assign(rows, { inbox: h.inbox || [], sent: h.sent || [], store: s.messages || [] }); const ts = r => { const t = r.sent_at || r.timestamp || r.received_at; return typeof t === 'number' ? t : Date.parse(t) / 1000 || 0; };
 			Object.keys(rows).forEach(f => { rows[f] = [...rows[f]].sort((a, b) => ts(b) - ts(a)); const box = $(`[data-list="${f}"]`, root), sel = new Set($$('input:checked', box).map(i => i.dataset.k));
 				const html = rows[f].map(r => line(r, f)).join('') || `<div class="hl-row"><span class="hl-muted">${f === 'store' && s.available === false ? '基带还没有上报存储的短信' : f === 'sent' ? '还没有发过短信' : '没有短信'}</span></div>`;
 				if (box._h !== html) { box._h = html; box.innerHTML = html; $$('input', box).forEach(i => { i.checked = sel.has(i.dataset.k); }); } });
 			const set = h.settings || {}, cnt = (f, t) => { $(`[data-count="${f}"]`, root).textContent = t; };
-			cnt('inbox', `共 ${rows.inbox.length} / ${set.max_count || 50} 条`); cnt('sent', `共 ${rows.sent.length} / ${set.max_sent_count || 10} 条`); cnt('store', `共 ${rows.store.length} 条`);
-			shell.smsFeed(h); markRead();
+			cnt('inbox', `共 ${rows.inbox.length} / ${set.max_count || 150} 条`); cnt('sent', `共 ${rows.sent.length} / ${set.max_sent_count || 10} 条`); cnt('store', `共 ${rows.store.length} 条`);
+			shell.smsFeed(h); markRead(); cardTip(h.card);
 		};
 		paint(first); const load = pg.poll(() => get().then(paint), 5);
 		const remove = async (f, all) => {

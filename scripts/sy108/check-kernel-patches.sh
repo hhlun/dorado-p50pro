@@ -27,7 +27,7 @@ if [ ! -d "$PATCH_DIR" ]; then
 fi
 
 NPATCH=$(ls "$PATCH_DIR"/*.patch 2>/dev/null | wc -l | tr -d ' ')
-EXPECT_PATCHES=12
+EXPECT_PATCHES=13
 echo "== kernel patch check: $KVER against $NPATCH patches"
 if [ "$NPATCH" -ne "$EXPECT_PATCHES" ]; then
 	echo "::error::expected $EXPECT_PATCHES kernel patches, found $NPATCH"

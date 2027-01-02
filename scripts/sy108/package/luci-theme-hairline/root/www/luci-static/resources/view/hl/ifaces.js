@@ -22,11 +22,14 @@ function view(i, all, dev, c) {
 	const a4 = (i['ipv4-address'] || []).map(a => `${a.address}/${a.mask}`), a6 = [...(i['ipv6-address'] || []), ...(i['ipv6-prefix-assignment'] || []).filter(p => p['local-address']).map(p => ({ address: p['local-address'].address, mask: p.mask }))].map(a => `${a.address}/${a.mask}`);
 	const gw = (i.route || []).find(r => ['0.0.0.0', '::'].includes(r.target) && r.mask === 0)?.nexthop, vol = b => hl.fmtVol(b || 0).join(' ');
 	const rows = [['设备', esc(dn)]]; if (n !== 'wan6') rows.push(['IPv4', a4.map(esc).join('<br>') || '—']); if (n !== 'wan') rows.push(['IPv6', a6.map(esc).join('<br>') || '—']);
-	if (/^wan/.test(n)) rows.push(['网关', esc(gw || '—')]); else rows.push(['收发', i.up && st ? `↓ ${vol(st.rx_bytes)}&ensp;↑ ${vol(st.tx_bytes)}` : '—']); rows.push(['运行', i.up ? hl.fmtDur(i.uptime) : '—']); v.rows = rows; v.proto = i.proto; return v;
+	rows.push(['收发', i.up && st ? `↓ ${vol(st.rx_bytes)}&ensp;↑ ${vol(st.tx_bytes)}` : '—']); rows.push(['运行', i.up ? hl.fmtDur(i.uptime) : '—']); /* wan / wan6 只留一行地址,设备、运行、其余地址在「编辑」里看 */
+	if (n === 'wan' || n === 'wan6') { v.one = true; v.gw = gw; v.rows = [n === 'wan' ? ['IPv4', esc(a4[0] || '—')] : ['IPv6', esc(a6[0] || '—')]]; }
+	else v.rows = rows;
+	v.proto = i.proto; return v;
 }
 const card = f => { const [ic, pt] = KIND[f.n] || ['lan', PROTO[f.proto] || f.proto], ed = btn('编辑', '', 'data-if="edit"'), del = CORE.includes(f.n) ? '' : btn('删除', 'danger-text', 'data-if="del"');
 	const acts = (f.st === 'off' ? '' : btn('停止', 'danger', 'data-if="down"')) + del + '<span class="iface-gap"></span>' + ed + btn(f.st === 'off' ? '启动' : f.st === 'err' ? '重新连接' : '重启', 'primary', 'data-if="up"' + (f.st === 'pending' ? ' disabled' : ''));
-    return `<div class="hl-card iface-card ${f.st === 'off' ? 'hl-faded' : ''}" data-iface="${esc(f.n)}"><div class="iface-head"><div class="iface-name"><span class="iface-ic">${IC[ic]}</span><span>${esc(f.n)}<br><small class="hl-muted">${esc(pt)}</small></span></div>${state(TEXT[f.st], f.st === 'ok' ? '' : f.st)}</div>${f.reason ? `<div class="iface-reason">${esc(f.reason)}</div>` : ''}${kv(f.st === 'ok' ? f.rows : f.rows.filter(x => x[1] !== '—'))}<div class="iface-foot hl-keep">${acts}</div></div>`; };
+    return `<div class="hl-card iface-card ${f.st === 'off' ? 'hl-faded' : ''}" data-iface="${esc(f.n)}"><div class="iface-head"><div class="iface-name"><span class="iface-ic">${IC[ic]}</span><span>${esc(f.n)}<br><small class="hl-muted">${esc(pt)}</small></span></div>${state(TEXT[f.st], f.st === 'ok' ? '' : f.st)}</div>${f.reason ? `<div class="iface-reason">${esc(f.reason)}</div>` : ''}${f.one && f.reason ? '' : kv(f.st === 'ok' || f.one ? f.rows : f.rows.filter(x => x[1] !== '—'))}<div class="iface-foot hl-keep">${acts}</div></div>`; };
 
 return hl.page({
 	configs: ['network'],
@@ -36,14 +39,14 @@ return hl.page({
 		+ advanced('adv-if', '网络设备、IPv6 ULA 前缀、数据包引导', '<div id="ifNative" class="only-dev"></div>'),
 	bind(root, data, pg) {
 		const grid = $('#ifs', root), paint = ([all, dev, c]) => { const l = all.filter(i => i.interface !== 'loopback'), rank = n => (CORE.indexOf(n) + 1) || 9; l.sort((a, b) => rank(a.interface) - rank(b.interface));
-			const ids = l.map(i => i.interface).join(); if (grid._ids !== ids) { grid._ids = ids; grid.innerHTML = l.map(i => `<div data-slot="${esc(i.interface)}"></div>`).join(''); }
-			l.forEach(i => { const h = card(view(i, all, dev, c)), s = $$('[data-slot]', grid).find(x => x.dataset.slot === i.interface); if (s._h !== h && !s.querySelector('.spin')) { s._h = h; s.innerHTML = h; } }); };
+			const ids = l.map(i => i.interface).join(); if (grid._ids !== ids) { grid._ids = ids; grid.classList.toggle('iface-trio', ids.startsWith(CORE.join())); grid.innerHTML = l.map(i => `<div data-slot="${esc(i.interface)}"></div>`).join(''); }
+			grid._gw = {}; l.forEach(i => { const v = view(i, all, dev, c), h = card(v); grid._gw[v.n] = v.gw; const s = $$('[data-slot]', grid).find(x => x.dataset.slot === i.interface); if (s._h !== h && !s.querySelector('.spin')) { s._h = h; s.innerHTML = h; } }); };
 		paint(data); const load = pg.poll(() => this.load().then(paint), 3);
 		/* 原页面在后台载入,供编辑弹窗和「设备/全局选项」使用 */
 		const native = hl.embed($('#ifNative', root), 'network/interfaces', (m, w) => { $('.cbi-tabmenu > li[data-tab="device"] > a', w)?.click(); }).then(m => { if (!m) throw new Error('接口编辑功能没能载入，请刷新页面'); return m.children.find(s => s.sectiontype === 'interface'); }); native.catch(() => {});
 		$('#ifAdd', root).onclick = e => hl.run(e.currentTarget, async () => { (await native).handleAdd(); });
 		grid.addEventListener('click', async e => { const b = e.target.closest('[data-if]'); if (!b || b.disabled) return; const n = b.closest('[data-iface]').dataset.iface, act = b.dataset.if;
-			if (act === 'edit') return hl.run(b, async () => { await (await native).renderMoreOptionsModal(n); });
+			if (act === 'edit') return hl.run(b, async () => { await (await native).renderMoreOptionsModal(n); const g = grid._gw?.[n], s = document.getElementById(`${n}-ifc-status`); if (g && s) s.insertAdjacentHTML('afterend', `<p class="hl-muted">网关：${esc(g)}</p>`); });
 			if (act === 'del') return hl.confirm(`删除接口 ${esc(n)}?`, '点「应用」之后才会真正删除。', '删除', true, async () => { await (await native).handleRemove(n); });
 			const exec = async () => { const r = await fs.exec(act === 'up' ? '/sbin/ifup' : '/sbin/ifdown', [n]); if (r.code) throw new Error(r.stderr || '执行失败'); await new Promise(f => setTimeout(f, 800)); };
 			if (n === 'usbmgmt') return hl.confirm(act === 'up' ? '重启 USB 网络?' : '停止 USB 网络?', act === 'up' ? '这个网页会断开几秒，然后自己恢复。' : '停止后这台电脑就连不上设备了，要给设备断电重启才能恢复。', act === 'up' ? '重启' : '停止', true, () => exec().catch(x => { if (!/XHR|request|timed?/i.test(x.message)) throw x; }));

@@ -93,6 +93,9 @@
      "sms_send",
      "number",
      "sms_settings",
+     "stk_read",
+     "stk_select",
+     "stk_reply",
      "max_count",
      "id",
      "unlock"

@@ -11,6 +11,12 @@
 /* Dorado UI 公共积木:界面片段、控件绑定、保存胶囊、弹窗。
    所有写配置都走 LuCI 自己的 uci.save() + ui.changes.apply(true),保留 90 秒自动撤回。 */
 
+/* 固件名:本仓库编译的显示 Dorado v28 (提交号),其他固件照原样显示 */
+const firmware = r => {
+	const m = /^(v\d[\w.]*)-([0-9a-f]{7,})$/.exec(r?.revision || '');
+	return m ? `Dorado ${m[1]} (${m[2]})` : r?.description || [r?.distribution, r?.version, r?.revision].filter(Boolean).join(' ') || '—';
+};
+
 /* ---------- 图标 ---------- */
 const svg = (d, w = 1.7) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const IC = {
@@ -142,6 +148,30 @@ async function run(b, fn, okText) {
 	finally { if (b.isConnected) { b.innerHTML = old; b.disabled = false; } }
 }
 
+/* ---------- 插件卡片:插件页单独放在一个小网页里,样式和脚本都影响不到这边 ---------- */
+const plugin = {
+	/* pages:插件自己的全部页面,多于一页时卡片里显示标签 */
+	pages: [],
+	open(title, path, pages = []) {
+		const o = $('#plug'); if (!o || o.dataset.open === 'true') return;
+		plugin.pages = pages;
+		/* 每次换一个新的 iframe:在旧的里面换网址会多出一条浏览记录,返回键就关不掉卡片 */
+		const f = E('iframe', { title, src: url(path) }); $('iframe', o)?.remove(); $('.plug-card', o).append(f); $('h3', o).textContent = title; openOverlay(o); document.documentElement.classList.add('has-plug');
+		$('[data-close]', o).onclick = () => plugin.close(); history.pushState({ plug: 1 }, ''); f.focus();
+	},
+	/* back:已经按了浏览器的返回 */
+	async close(back) {
+		const o = $('#plug'), f = o && $('iframe', o); if (!o || o.dataset.open !== 'true' || plugin.asking) return;
+		let dirty = false; try { const d = f.contentDocument; dirty = ($('#savebar', d)?.dataset.show === 'true' && !$('#sbReset', d).hidden) || !!f.contentWindow.doradoEdited; } catch (e) { /* 插件自己跳到了别处 */ }
+		if (dirty) { if (back) history.pushState({ plug: 1 }, ''); back = false; plugin.asking = true; const ok = await confirmDlg('还没保存，直接关掉？', '刚才的改动不会生效。', '关掉', true); plugin.asking = false; if (!ok) return; }
+		o.dataset.open = 'false'; document.documentElement.classList.remove('has-plug'); f.remove();
+		if (!back && history.state?.plug) history.back();
+		o.dispatchEvent(new Event('plug-close'));
+	}
+};
+addEventListener('popstate', () => plugin.close(true));
+addEventListener('message', e => { if (e.origin === location.origin && e.data === 'dorado-plugin-close') plugin.close(); });
+
 /* ---------- 输入校验:用 LuCI 自己的 datatype 规则 ---------- */
 function check(el, type, optional, fn) {
 	const v = el.value.trim(); let msg = null;
@@ -271,9 +301,11 @@ class Page {
 	chip(ref, text, o = {}) { const [b, a] = this.reg(ref, o, 'chip'); return `<button type="button" class="hl-chip" aria-pressed="${truthy(b.val)}" ${a}>${text}</button>`; }
 	list(ref, o = {}) { const [b, a] = this.reg(ref, o, 'list'); const v = b.val === '' ? [] : L.toArray(b.val);
 		return `<div class="hl-list hl-stack" data-ph="${esc(o.ph || '')}" ${a}>${v.map(x => listItem(x, o.ph || '')).join('')}<div class="ctl-group"><button type="button" class="hl-btn hl-btn-sm hl-btn-outline hl-list-add">${o.add || '添加'}</button></div></div>`; }
-	/* 定时刷新:马上跑一次,之后每 s 秒;页面重画时自动停掉旧的 */
-	poll(fn, s) { let busy = false; const f = () => { if (busy) return Promise.resolve(); busy = true; return Promise.resolve().then(fn).catch(() => {}).finally(() => { busy = false; }); };
-		this.polls.push(f); f(); poll.add(f, s); return f; }
+	/* 定时刷新:马上跑一次,之后每 s 秒;页面重画时自动停掉旧的。
+	   标签页在后台时不问,只每 5 分钟问一次,免得登录过期;回到前台马上刷新 */
+	poll(fn, s) { let busy = false, last = 0; const f = () => { if (busy) return Promise.resolve(); busy = true; last = Date.now(); return Promise.resolve().then(fn).catch(() => {}).finally(() => { busy = false; }); };
+		const t = () => document.hidden && Date.now() - last < 300000 ? Promise.resolve() : f(); t.now = f;
+		this.polls.push(t); f(); poll.add(t, s); return f; }
 	/* 控件当前值 → 写入配置用的值 */
 	out(b, el) { const v = ctlVal(el), o = b.o;
 		if (b.kind === 'sw' || b.kind === 'chip') { const on = (v === '1') !== !!o.inv; return on ? (o.on ?? '1') : (o.off ?? '0'); }
@@ -330,6 +362,8 @@ class Page {
 	}
 	finish(box) { cur = this; this.bind(box); this.restoreTabs(); this.def.bind?.call(this.def, box, this.data, this); updateBar(); }
 }
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) cur?.polls.forEach(t => t.now?.()); });
 
 function updateBar() {
 	const b = $('#savebar'); if (!b) return; const m = cur?.def.apply, n = cur?.count || 0, staged = !n && pendingN > 0;
@@ -408,7 +442,7 @@ function download(name, text) { const a = document.createElement('a'); a.href = 
 
 return baseclass.extend({
 	IC, esc, card, row, rowStack, kv, table, tableRows, btn, state, badge, meter, section, advanced, reveal, emptyRow, note, tabs, more, pair, url, spinBox,
-	$, $$, pad, fmtBytes, fmtVol, fmtDur, fmtTime, live, setMeter, truthy, store, session,
-	toast, dialog, confirm: confirmDlg, busy: busyDlg, run, check, openOverlay, closeOverlay, bindControls, ctlVal,
+	$, $$, firmware, pad, fmtBytes, fmtVol, fmtDur, fmtTime, live, setMeter, truthy, store, session,
+	toast, dialog, confirm: confirmDlg, plugin, busy: busyDlg, run, check, openOverlay, closeOverlay, bindControls, ctlVal,
 	swH, selH, inpH, areaH, ddH, page, embed, mapInto, dropSections, modalClosed, download, initBar, updateBar
 });

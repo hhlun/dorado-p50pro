@@ -1,0 +1,279 @@
+// Plugins: installed packages that bring pages of their own.
+// Licensed to the public under the Apache License 2.0.
+
+'use strict';
+
+import { glob, open, popen, readfile, stat, unlink, writefile } from 'fs';
+
+const MENU = 'usr/share/luci/menu.d', ACL = 'usr/share/rpcd/acl.d';
+const UPLOADS = '/tmp/dorado-plugin-*.apk';
+/* Factory plugins as packages, so that they can be put back. */
+const FACTORY = '/rom/usr/share/dorado/plugins';
+/* Installing and removing is done by this same file, run on its own: packages reload rpcd
+ * from their scripts, and the answer to whoever asked would be lost. */
+const SELF = '/usr/share/rpcd/ucode/dorado.plugins';
+const JOB = '/tmp/dorado-plugins-job.json';
+/* Parts of the system. Removing one of them breaks the web interface. */
+const SYSTEM = /^(luci-base|luci-mod-.*|luci-theme-.*|luci-i18n-.*|luci-app-(firewall|udx|sy108-system))$/;
+
+/* The page to open, which is the shortest menu path that has a title, and all pages of
+ * a plugin that has several. */
+function entry(files)
+{
+	let path, page;
+	const pages = [];
+	for (let file in files) {
+		let menu;
+		try { menu = json(readfile(file)); } catch (e) { continue; }
+		for (let key, node in menu) {
+			if (!match(key, /^admin\/[A-Za-z0-9_.\/-]+$/) || !node?.title || !node.action)
+				continue;
+			key = rtrim(key, '/');
+			if (path == null || length(key) < length(path)) {
+				path = key;
+				page = node;
+			}
+			if (!(node.action.type in [ 'firstchild', 'alias', 'rewrite' ]))
+				push(pages, { path: substr(key, 6), order: +node.order || 0 });
+		}
+	}
+	return path ? { path: substr(path, 6), title: `${page.title}`, ...(page.description ? { description: page.description } : {}),
+		pages: map(sort(pages, (a, b) => a.order - b.order), p => p.path) } : null;
+}
+
+/* All packages of the running system, or of the image below root. */
+function packages(root)
+{
+	const db = open(`${root}/lib/apk/db/installed`, 'r'), found = {};
+	let pkg = { menus: [], acls: [] }, dir = '';
+	if (!db)
+		return found;
+	for (let line = db.read('line'); length(line); line = db.read('line')) {
+		const text = rtrim(line, '\n'), key = substr(text, 0, 2), value = substr(text, 2);
+		if (key == 'P:') {
+			pkg = { name: value, menus: [], acls: [] };
+			found[value] = pkg;
+		}
+		else if (key == 'V:') pkg.version = value;
+		else if (key == 'T:') pkg.description = value;
+		else if (key == 'F:') dir = value;
+		else if (key == 'R:' && dir == MENU) push(pkg.menus, `${root}/${dir}/${value}`);
+		else if (key == 'R:' && dir == ACL) push(pkg.acls, `${root}/${dir}/${value}`);
+	}
+	db.close();
+	return found;
+}
+
+function world(root)
+{
+	return map(split(trim(readfile(`${root}/etc/apk/world`) ?? ''), /\s+/), w => replace(w, /[<>=~@].*$/, ''));
+}
+
+/* Everything with a page, and whatever else the owner has added. */
+function plugins(all)
+{
+	const factory = world('/rom'), added = length(factory) > 1 ? filter(world(''), w => !(w in factory)) : [];
+	const found = [];
+	for (let name, pkg in all) {
+		const page = match(name, SYSTEM) ? null : entry(pkg.menus);
+		if (page || (name in added && !match(name, SYSTEM)))
+			push(found, { name, version: pkg.version, title: name, description: pkg.description, ...(page ?? {}) });
+	}
+	return sort(found, (a, b) => a.name < b.name ? -1 : 1);
+}
+
+/* Factory plugins that were removed. */
+function removed(all)
+{
+	const found = [];
+	for (let file in glob(`${FACTORY}/*.apk`))
+		for (let name, pkg in packages('/rom'))
+			if (!all[name] && file == `${FACTORY}/${name}-${pkg.version}.apk`) {
+				const page = entry(pkg.menus);
+				push(found, { name, version: pkg.version, title: name, description: pkg.description, ...(page ?? {}) });
+			}
+	return found;
+}
+
+const quote = s => `'${replace(s, /'/g, `'\\''`)}'`;
+
+/* The permissions of new pages, for the session that is already logged in. The next login
+ * brings them anyway. */
+function grants(session, files)
+{
+	const out = [], grant = (scope, objects) => length(objects) &&
+		push(out, `ubus -t 5 call session grant ${quote(sprintf('%J', { ubus_rpc_session: session, scope, objects }))}`);
+	if (!match(session ?? '', /^[0-9a-f]{32}$/))
+		return out;
+	for (let file in files) {
+		let groups;
+		try { groups = json(readfile(file)); } catch (e) { continue; }
+		for (let group, acl in groups)
+			for (let role in [ 'read', 'write' ]) {
+				if (type(acl[role]) != 'object')
+					continue;
+				grant('access-group', [ [ group, role ] ]);
+				for (let scope, rules in acl[role]) {
+					const objects = [];
+					if (type(rules) == 'array')
+						for (let object in rules)
+							push(objects, [ object, role ]);
+					else
+						for (let object, functions in rules)
+							for (let f in functions)
+								push(objects, [ object, f ]);
+					grant(scope, objects);
+				}
+			}
+	}
+	return out;
+}
+
+/* Let rpcd take up what was installed or removed. */
+function settle(commands)
+{
+	system('rm -f /tmp/luci-indexcache.*; /etc/init.d/rpcd reload; sleep 1; ubus -t 20 wait_for dorado.plugins session');
+	for (let command in commands)
+		system(command);
+}
+
+function apk(command)
+{
+	const run = popen(`apk --no-network ${command} 2>&1`, 'r'), said = run.read('all');
+	return { code: run.close(), lines: filter(split(trim(said), '\n'), l => !match(l, /^WARNING: (opening|updating)/)) };
+}
+
+const discard = () => map(glob(UPLOADS), f => unlink(f));
+
+/* What installing the uploaded files would do. Changes to the system itself are refused. */
+function check()
+{
+	const files = glob(UPLOADS);
+	if (!length(files))
+		return { error: '没有收到文件' };
+	let trusted = true, run = apk(`add --simulate ${join(' ', files)}`);
+	if (length(filter(run.lines, l => match(l, /UNTRUSTED/)))) {
+		trusted = false;
+		run = apk(`add --simulate --allow-untrusted ${join(' ', files)}`);
+	}
+	const errors = filter(run.lines, l => match(l, /^ERROR:/)), missing = [], changes = [];
+	for (let line in run.lines) {
+		const lack = match(line, /^  (\S+) \(no such package\)/), step = match(line, /^\([0-9]+\/[0-9]+\) (\w+) (\S+) \((.*)\)$/);
+		if (lack)
+			push(missing, lack[1]);
+		if (step)
+			push(changes, { action: step[1], name: step[2], version: step[3] });
+	}
+	if (length(missing))
+		return { error: `还缺这些软件包：${join('、', missing)}。可以和它们一起选中再装` };
+	if (run.code != 0 || length(errors))
+		return { error: match(join('\n', errors), /(BAD|v2|ADB|format|signature|IO ERROR|invalid|EOF)/i) ? '这不是能用的 .apk 安装包' : join('\n', length(errors) ? errors : run.lines) };
+	if (!length(changes))
+		return { error: '已经装了这个版本' };
+	const all = packages(''), factory = packages('/rom'), mine = map(plugins(all), p => p.name);
+	for (let c in changes)
+		if (match(c.name, SYSTEM) || (c.action != 'Installing' && factory[c.name] && !(c.name in mine)))
+			return { error: `它会改动系统自带的 ${c.name}，不能装` };
+	return { trusted, changes };
+}
+
+function add(session, files, flags)
+{
+	const before = packages(''), run = apk(`add ${flags} ${join(' ', map(files, quote))}`), all = packages('');
+	const fresh = filter(values(all), p => before[p.name]?.version != p.version);
+	if (run.code != 0 || !length(fresh))
+		return { error: join('\n', filter(run.lines, l => match(l, /^ERROR:/))) || '没有装上' };
+	const acls = [];
+	for (let p in fresh)
+		push(acls, ...p.acls);
+	settle(grants(session, acls));
+	return {};
+}
+
+const jobs = {
+	install: function(session) {
+		const found = check();
+		const done = found.error ? found : add(session, glob(UPLOADS), found.trusted ? '' : '--allow-untrusted');
+		discard();
+		return done;
+	},
+	restore: function(session, name) {
+		const wanted = filter(removed(packages('')), p => p.name == name)[0];
+		if (!wanted)
+			return { error: '没有这个插件' };
+		/* It comes from the system image itself. */
+		return add(session, [ `${FACTORY}/${wanted.name}-${wanted.version}.apk` ], '--allow-untrusted');
+	},
+	remove: function(session, name) {
+		if (!length(filter(plugins(packages('')), p => p.name == name)) || !match(name, /^[a-z0-9][a-z0-9+_.-]*$/))
+			return { error: '没有这个插件' };
+		const run = apk(`del ${name}`);
+		if (run.code != 0 || packages('')[name])
+			return { error: join('\n', run.lines) || `apk ${run.code}` };
+		settle([]);
+		return {};
+	}
+};
+
+/* The job that is running, or how the last one ended. */
+function job()
+{
+	let state;
+	try { state = json(readfile(JOB)); } catch (e) { return { busy: false }; }
+	/* One that has not come back by now was interrupted. */
+	if (state.busy && time() - (stat(JOB)?.mtime ?? 0) > 180)
+		return { busy: false, error: '中途断了，没有做完' };
+	return state;
+}
+
+function start(action, args)
+{
+	if (job().busy)
+		return { error: '正在安装或卸载别的插件，等一下再试' };
+	writefile(JOB, '{ "busy": true }');
+	system(`ucode -R ${SELF} ${action} ${quote(args.ubus_rpc_session ?? '')} ${quote(args.name ?? '')} </dev/null >/dev/null 2>&1 &`);
+	return {};
+}
+
+if (jobs[global.ARGV?.[0]]) {
+	let done;
+	try { done = jobs[ARGV[0]](ARGV[1], ARGV[2]); } catch (e) { done = { error: `${e}` }; }
+	writefile(JOB, sprintf('%J', { busy: false, ...done }));
+	exit(0);
+}
+
+const SESSION = { ubus_rpc_session: '' };
+
+return {
+	'dorado.plugins': {
+		list: {
+			call: function() {
+				const all = packages('');
+				return { plugins: plugins(all), removed: removed(all), job: job() };
+			}
+		},
+		check: {
+			call: function() {
+				const found = check();
+				if (found.error)
+					discard();
+				return found;
+			}
+		},
+		discard: {
+			call: () => { discard(); return {}; }
+		},
+		install: {
+			args: SESSION,
+			call: request => start('install', request.args)
+		},
+		restore: {
+			args: { name: '', ...SESSION },
+			call: request => start('restore', request.args)
+		},
+		remove: {
+			args: { name: '', ...SESSION },
+			call: request => start('remove', request.args)
+		}
+	}
+};

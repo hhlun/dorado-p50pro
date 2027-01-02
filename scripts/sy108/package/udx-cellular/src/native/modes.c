@@ -208,6 +208,7 @@ static int command(struct controller *c, const char *text, double timeout)
 
 static int invalidate_sim(struct controller *c)
 {
+	c->sim_channel = 0;
 	c->fallback_attempted = false;
 	c->fallback_index = 0;
 	c->fallback_tried[0] = 0;
@@ -257,6 +258,32 @@ static int refresh_sim(struct controller *c)
 	if (controller_publish(c) < 0)
 		return -1;
 	return ready ? 1 : 0;
+}
+
+/* The modem has started the card over, perhaps as another subscriber. */
+int mode_sim_changed(struct controller *c)
+{
+	if (invalidate_sim(c) < 0)
+		return -1;
+	c->initialized = c->ims_initialized = false;
+	return controller_refresh(c);
+}
+
+/* The same by our own hand: power the card down and up with the radio off. */
+int mode_sim_restart(struct controller *c)
+{
+	struct radio_change change;
+	if (radio_begin(c, &change) < 0)
+		return radio_end(c, &change, false);
+	bool ok = invalidate_sim(c) == 0;
+	stk_reset(c);
+	c->initialized = c->ims_initialized = false;
+	ok = ok && command(c, "AT+SFUN=3", 15) == 0;
+	delay_ms(2000);
+	if (!c->transport.poisoned && command(c, "AT+SFUN=2", 15) < 0)
+		ok = false;
+	ok = ok && refresh_sim(c) >= 0;
+	return radio_end(c, &change, ok);
 }
 
 static J *restore(struct controller *c, int rf, bool wanted)
@@ -381,6 +408,7 @@ J *mode_execute(struct controller *c, const char *operation, J *args)
 	} else {
 		if (invalidate_sim(c) < 0)
 			goto fail;
+		stk_reset(c);
 		c->initialized = false;
 		c->ims_initialized = false;
 		sim_off = true;

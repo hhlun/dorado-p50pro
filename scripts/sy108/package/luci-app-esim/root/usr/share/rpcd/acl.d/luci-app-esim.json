@@ -1,0 +1,27 @@
+{
+	"luci-app-esim": {
+		"description": "Manage the numbers on an eSIM card",
+		"read": {
+			"ubus": {
+				"dorado.esim": [
+					"load",
+					"progress"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"dorado.esim": [
+					"download",
+					"accept",
+					"decline",
+					"enable",
+					"disable",
+					"rename",
+					"remove",
+					"notify"
+				]
+			}
+		}
+	}
+}

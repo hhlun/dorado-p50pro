@@ -19,6 +19,21 @@ const udxStatus = rpc.declare({ object: 'udx', method: 'status', expect: { '': {
 const USB = 'br-usb', WAN = 'wwan0', MiB = 1048576;
 const safe = (p, d) => L.resolveDefault(p, d);
 
+/* CPU 频率:内核记着每个频率累计跑了多久,两次一减就知道这段时间冲高过没有,问得少也不会漏。
+   升得快:高速档占到 HOT 就显示;落得慢:连续两次没占到才落。网页来问也会让 CPU 忙一下,所以不能冲过就算。 */
+const HOT = 0.1, STATS = '/sys/devices/system/cpu/cpufreq/policy0/stats/time_in_state', CLOCK = '/sys/kernel/debug/clk/core0-clk/clk_rate';
+const cpuClock = () => { let last = null, shown = 0, calm = 0;
+	return { stop() { last = null; }, async next() {
+		const txt = await safe(fs.read(STATS), ''), now = (txt || '').trim().split('\n').map(l => l.split(' ').map(Number)).filter(x => x[0] > 0 && x[1] >= 0).sort((a, b) => b[0] - a[0]);
+		const d = last?.length === now.length ? now.map(([f, t], i) => [f, t - last[i][1]]) : [], sum = d.reduce((n, x) => n + x[1], 0); last = now;
+		/* 刚打开,或者没有这份统计(Recovery、调频没启用):显示眼下的频率 */
+		if (!(sum > 0) || d.some(x => x[1] < 0)) { const hz = Number(await safe(fs.read(CLOCK), 0)); calm = 0; return shown = hz > 0 ? hz / 1000 : 0; }
+		let n = 0; const khz = (d.find(x => (n += x[1]) / sum >= HOT) || d[d.length - 1])[0];
+		if (khz >= shown || ++calm > 1) { shown = khz; calm = 0; }
+		return shown;
+	} };
+};
+
 const capBar = (total, segs) => `<div class="cap-bar">${segs.map(([n, v, c]) => `<i class="${c}" style="width:${(v / total * 100).toFixed(2)}%" title="${n} ${v.toFixed(1)} MiB"></i>`).join('')}</div>
 	<div class="cap-legend">${segs.map(([n, v, c]) => `<span><i class="${c}"></i>${n} <b>${v.toFixed(1)} MiB</b></span>`).join('')}<span><i></i>可用 <b>${Math.max(0, total - segs.reduce((x, y) => x + y[1], 0)).toFixed(1)} MiB</b></span></div>`;
 /* 实时采样是每秒一行 [时间, 收字节, 收包, 发字节, 发包];取最近几秒平均 */
@@ -47,29 +62,18 @@ return hl.page({
 			+ section('存储', card('<div class="cap" id="ovCap"></div>' + row('临时空间', `<div class="ctl-meter">${meter(0, '', '—', 'tmp')}</div>`, '在内存里，重启清空 · <span data-live="tmpText">—</span>')))
 			+ note('分区、挂载这类细节请用 SSH 查看(<code>df -h</code>)。')
 			+ advanced('ov-more', '主机名、型号、固件与内核版本', card(kv([
-				['主机名', esc(board.hostname)], ['型号', esc(board.model)], ['架构', esc(board.system)], ['目标平台', esc(r.target)], ['固件', esc([r.distribution, r.version, r.revision].filter(Boolean).join(' '))],
+				['主机名', esc(board.hostname)], ['型号', esc(board.model)], ['架构', esc(board.system)], ['目标平台', esc(r.target)], ['固件', esc(hl.firmware(r))],
 				['LuCI', esc([ver.branch, ver.revision].filter(Boolean).join(' '))], ['内核', esc(board.kernel)], ['本地时间', '<span data-live="now">—</span>']])), '详细信息', true);
 	},
 	bind(root, data, pg) {
-        // Read the SoC clock tree independently of cpufreq, never tune it.
-        const clockMHz = async i => {
-            const hz = Number(await safe(fs.read('/sys/kernel/debug/clk/core' + i + '-clk/clk_rate'), null));
-            return Number.isSafeInteger(hz) && hz > 0 ? +(hz / 1e6).toFixed(1) : null;
-        };
-        pg.poll(async () => {
-            if (document.hidden || !root.isConnected) return;
-            const [a,b] = await Promise.all([clockMHz(0), clockMHz(1)]);
-            if (!root.isConnected) return;
-            const label = a === b ? (a === null ? '时钟不可用' : '双核 · ' + a + ' MHz') :
-                'CPU 0 · ' + (a ?? '—') + ' / CPU 1 · ' + (b ?? '—') + ' MHz';
-            live(root, 'cpuClock', label);
-        }, 10);
-
 		const set = (id, h) => { const e = $('#' + id, root); if (e && e._h !== h) { e._h = h; e.innerHTML = h; } };
 		let wan = {}, wan6 = {}, usb = {}, boot = null, clock = null, peer = null, zone = uci.get('system', '@system[0]', 'zonename');
-		/* 速率:2 秒一次 */
+		/* 速率和 CPU 频率:2 秒一次;频率那一行滚到屏幕外就不问 */
+		const clk = cpuClock(), clkEl = $('[data-live="cpuClock"]', root); let clkSeen = true;
+		new IntersectionObserver(e => { clkSeen = e[e.length - 1].isIntersecting; if (!clkSeen) clk.stop(); }).observe(clkEl);
 		pg.poll(async () => {
-			const [w, u] = await Promise.all([safe(rt('interface', WAN), []), safe(rt('interface', USB), [])]), a = rate(w), b = rate(u);
+			const [w, u, khz] = await Promise.all([safe(rt('interface', WAN), []), safe(rt('interface', USB), []), clkSeen ? clk.next() : null]), a = rate(w), b = rate(u);
+			if (khz != null) live(root, 'cpuClock', khz ? '双核 · ' + Math.round(khz / 1000) + ' MHz' : '时钟不可用');
 			live(root, 'wrx', mbit(a?.rx)); live(root, 'wtx', mbit(a?.tx)); live(root, 'crx', mbit(b?.tx)); live(root, 'ctx', mbit(b?.rx)); /* USB 口发出去的 = 电脑下载的 */
 		}, 2);
 		pg.poll(async () => {

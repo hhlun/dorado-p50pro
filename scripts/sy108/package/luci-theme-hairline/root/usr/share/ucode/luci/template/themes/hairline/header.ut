@@ -10,7 +10,7 @@
 	const root_pw_unset = (rootsp && rootsp.pwdp == '');
 	const hostname = striptags(boardinfo?.hostname ?? 'ImmortalWrt');
 	const page = join('-', length(ctx?.request_path) ? ctx.request_path : (ctx?.path || []));
-	const ver = 'cd73185c';
+	const ver = 'bca6c380';
 
 	http.prepare_content('text/html; charset=UTF-8');
 -%}
@@ -24,7 +24,9 @@
 <script>
 (function(){var d=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light',t=null;
 try{t=localStorage.getItem('dorado-theme')}catch(e){}
-document.documentElement.setAttribute('data-theme',t==='dark'||t==='light'?t:d)})();
+document.documentElement.setAttribute('data-theme',t==='dark'||t==='light'?t:d);
+/* 插件卡片里只要内容,不要外壳 */
+if(self!==top)document.documentElement.setAttribute('data-embed','')})();
 </script>
 <link rel="stylesheet" href="{{ media }}/hairline.css?v={{ ver }}">
 <link rel="icon" href="{{ media }}/logo.svg" type="image/svg+xml">

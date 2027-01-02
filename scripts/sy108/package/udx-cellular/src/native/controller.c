@@ -58,6 +58,13 @@ static const struct operation operations[] = {
     {"sms_settings", 5, {"max_count", "max_sent_count", "direct_receive"}, 3},
     {"status", 0, {NULL}, 0},
     {"operation_status", 0, {"id", "boot_id", "broker_id"}, 3},
+    {"sim_apdu", 10, {"apdu"}, 1},
+    {"sim_channel_close", 10, {NULL}, 0},
+    {"sim_channel_open", 10, {"aid"}, 1},
+    {"sim_restart", 10, {NULL}, 0},
+    {"stk_read", 9, {NULL}, 0},
+    {"stk_select", 9, {"id"}, 1},
+    {"stk_reply", 9, {"view", "action", "value"}, 3},
     {"unlock", 1, {"scope"}, 1}};
 
 static const struct operation *lookup(const char *name)
@@ -111,6 +118,10 @@ int controller_validate(const char *name, J *args)
 			return errorf(CELL_INVALID, "Invalid operation receipt reference");
 		return 0;
 	}
+	if (op->family == 10)
+		return apdu_validate(name, args);
+	if (op->family == 9)
+		return stk_validate(name, args);
 	if (op->family == 8)
 		return identity_validate(name, args);
 	if (op->family == 7)
@@ -239,6 +250,8 @@ int controller_init(struct controller *c)
 void controller_destroy(struct controller *c)
 {
 	transport_close(&c->transport);
+	json_object_put(c->stk.request);
+	c->stk.request = NULL;
 	json_object_put(c->fallback_profile);
 	json_object_put(c->config);
 	json_object_put(c->status);
@@ -439,6 +452,9 @@ static int sim_refresh(struct controller *c)
 		return -1;
 	const char *previous = str(get(c->status, "sim"), "state");
 	if (!text_equal(previous, state)) {
+		/* Not when it becomes ready: the new card's menu may already be here. */
+		if (text_equal(previous, "READY"))
+			stk_reset(c);
 		c->fallback_attempted = false;
 		c->fallback_index = 0;
 		c->fallback_tried[0] = 0;
@@ -449,6 +465,8 @@ static int sim_refresh(struct controller *c)
 		string(c->status, "imsi", NULL);
 		json_object_object_del(c->status, "modem_info_uptime");
 		c->telemetry_due[0] = 0;
+		c->sms_check_due = mono() + 5;
+		c->sms_check_failures = 0;
 	}
 	J *row = json_object_new_object();
 	string(row, "state", state);
@@ -530,23 +548,41 @@ static int initialize(struct controller *c)
 		else
 			string(c->status, "nr_capability_error",
 			       "network_mode is set but nr_capability is empty");
-		if (need) {
+		if (need && !c->mode_gave_up) {
 			struct radio_change change;
-			J *result = NULL, *nr = NULL;
 			bool ok = radio_begin(c, &change) == 0;
-			if (ok)
-				ok = advanced_set_mode(c, mode, &result) == 0;
-			if (ok && *cap) {
-				nr = mode_set_nr(c, cap);
-				ok = nr != NULL;
+			for (unsigned attempt = 0; ok; attempt++) {
+				J *result = NULL, *nr = NULL;
+				bool done = advanced_set_mode(c, mode, &result) == 0;
+				if (done && *cap) {
+					nr = mode_set_nr(c, cap);
+					done = nr != NULL;
+				}
+				json_object_put(result);
+				json_object_put(nr);
+				if (done)
+					break;
+				if (attempt || c->transport.poisoned)
+					ok = false;
+				else
+					delay_ms(2000);
 			}
 			int rc = radio_end(c, &change, ok);
-			json_object_put(result);
-			json_object_put(nr);
-			if (rc < 0)
+			if (!ok) {
+				/* The modem still works in its own mode. Service matters more
+				 * than the preference, and every retry takes the radio down,
+				 * so wait for the next start or an explicit selection. */
+				c->mode_gave_up = true;
+				string(c->status, "mode_error", cell_error);
+			}
+			if (rc < 0 && (ok || c->transport.poisoned || c->radio_restore_pending))
 				return -1;
+			need = !ok;
 		}
-		string(c->status, "mode", mode);
+		if (!need) {
+			string(c->status, "mode", mode);
+			string(c->status, "mode_error", NULL);
+		}
 	}
 	if (sms_configure(c, NULL) < 0) {
 		if (c->transport.poisoned)
@@ -855,6 +891,33 @@ fail:
 	return NULL;
 }
 
+/* SMS and registration must not depend on a data session. The dial path performs
+ * the same steps before it activates a bearer; this one never activates any. */
+int controller_standby(struct controller *c)
+{
+	if (!radio_enabled(c) || c->radio_restore_pending || c->transport.poisoned ||
+	    !text_equal(str(get(c->status, "sim"), "state"), "READY"))
+		return 0;
+	if (!c->want_data && !c->data) {
+		if (transport_admit(&c->transport) < 0 || initialize(c) < 0)
+			return -1;
+		if (json_object_get_int(get(c->status, "cfun")) != 1 && controller_radio_on(c) < 0)
+			return -1;
+		if (!c->ims_initialized && registered(c)) {
+			if (ims_initialize(c) < 0)
+				return -1;
+			c->ims_initialized = true;
+		}
+	}
+	/* initialize() tolerates a failed SMS setup so that dialling can go on. */
+	if (c->initialized && str(c->status, "sms_receive_error")) {
+		if (sms_configure(c, NULL) < 0)
+			return -1;
+		string(c->status, "sms_receive_error", NULL);
+	}
+	return 0;
+}
+
 int controller_refresh(struct controller *c)
 {
 	if (transport_admit(&c->transport) < 0 || sim_refresh(c) < 0)
@@ -970,6 +1033,10 @@ J *controller_execute(struct controller *c, const char *name, J *args)
 	if (controller_validate(name, args) < 0)
 		return NULL;
 	const struct operation *op = lookup(name);
+	if (op->family == 10)
+		return apdu_execute(c, name, args);
+	if (op->family == 9)
+		return stk_execute(c, name, args);
 	if (op->family == 8)
 		return identity_execute(c, name, args);
 	if (op->family == 7)

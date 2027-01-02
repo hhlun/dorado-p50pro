@@ -169,9 +169,22 @@
 			]
 		}
 	},
+	"admin/system/plugins": {
+		"title": "插件",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "hl/plugins"
+		},
+		"depends": {
+			"acl": [
+				"luci-dorado-plugins"
+			]
+		}
+	},
 	"admin/system/advanced": {
 		"title": "高级",
-		"order": 4,
+		"order": 5,
 		"action": {
 			"type": "view",
 			"path": "hl/sysadvanced"
@@ -215,13 +228,6 @@
 		}
 	},
 	"admin/system/admin/repokeys": {
-		"title": "",
-		"action": {
-			"type": "alias",
-			"path": "admin/system/advanced"
-		}
-	},
-	"admin/system/plugins": {
 		"title": "",
 		"action": {
 			"type": "alias",

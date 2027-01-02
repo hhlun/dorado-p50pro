@@ -1,0 +1,46 @@
+Subject: stdio APDU driver: a printed request is not a failure
+
+json_request() returns true on success since 2.3.0, but three callers still
+treat that as an error, so the driver never gets past "connect". The error path
+also frees through a null pointer. Both are fixed upstream after 2.3.0; drop
+this patch when the package moves on.
+
+--- a/driver/apdu/stdio.c
++++ b/driver/apdu/stdio.c
+@@ -144,8 +144,8 @@
+ 
+ err:
+     fret = -1;
+-    free(*data);
+     if (data) {
++        free(*data);
+         *data = NULL;
+     }
+     if (data_len) {
+@@ -160,7 +160,7 @@
+ static int apdu_interface_connect(struct euicc_ctx *ctx) {
+     int ecode;
+ 
+-    if (json_request("connect", NULL, 0)) {
++    if (!json_request("connect", NULL, 0)) {
+         return -1;
+     }
+ 
+@@ -183,7 +183,7 @@
+ static int apdu_interface_logic_channel_open(struct euicc_ctx *ctx, const uint8_t *aid, uint8_t aid_len) {
+     int ecode;
+ 
+-    if (json_request("logic_channel_open", aid, aid_len)) {
++    if (!json_request("logic_channel_open", aid, aid_len)) {
+         return -1;
+     }
+ 
+@@ -209,7 +209,7 @@
+                                    uint32_t tx_len) {
+     int ecode;
+ 
+-    if (json_request("transmit", tx, tx_len)) {
++    if (!json_request("transmit", tx, tx_len)) {
+         return -1;
+     }
+ 

@@ -1,6 +1,6 @@
 {
   "luci-dorado-cpu": {
-    "description": "Read CPU 0 and CPU 1 clock rates",
+    "description": "Read the CPU clock rate and time spent at each frequency",
     "read": {
       "ubus": {
         "file": [
@@ -11,7 +11,7 @@
         "/sys/kernel/debug/clk/core0-clk/clk_rate": [
           "read"
         ],
-        "/sys/kernel/debug/clk/core1-clk/clk_rate": [
+        "/sys/devices/system/cpu/cpufreq/policy0/stats/time_in_state": [
           "read"
         ]
       }

@@ -8,6 +8,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#define CARD_NOTICE CELL_STORE "/sms-card.json"
+
 static J *load(void)
 {
 	char *raw = read_text(CELL_STORE "/sms.json", 2097152, false);
@@ -41,6 +43,16 @@ static J *load(void)
 				errorf(CELL_INVALID, "Invalid SMS history identity");
 				return NULL;
 			}
+			/* Rows stored before the time zone was decoded. */
+			if (!f && str(row, "timestamp") && str(row, "raw_pdu") &&
+			    !get(row, "sent_at")) {
+				J *decoded = sms_decode(str(row, "raw_pdu"));
+				if (get(decoded, "sent_at"))
+					json_object_object_add(
+					    row, "sent_at",
+					    json_object_get(get(decoded, "sent_at")));
+				json_object_put(decoded);
+			}
 		}
 	}
 	return data;
@@ -67,7 +79,7 @@ J *sms_configuration(void)
 	if (!sections)
 		return NULL;
 	J *row = get(sections, "sms"), *value = json_object_new_object();
-	int64_t in = 50, sent = 10;
+	int64_t in = 150, sent = 10;
 	const char *s = str(row, "max_count");
 	if (s && !integer_text(s, 10, 150, &in))
 		goto fail;
@@ -226,6 +238,14 @@ J *sms_inbox(J *rows)
 	return messages;
 }
 
+static J *card_notice(void)
+{
+	char *raw = read_text(CARD_NOTICE, 4096, false);
+	J *value = raw ? parse_json(raw, strlen(raw)) : NULL;
+	free(raw);
+	return value;
+}
+
 J *sms_publish(struct controller *c)
 {
 	J *data = load(), *settings = NULL, *inbox = NULL, *value = NULL;
@@ -257,6 +277,15 @@ J *sms_publish(struct controller *c)
 	json_object_object_add(value, "inbox", inbox);
 	inbox = NULL;
 	json_object_object_add(value, "sent", json_object_get(sent));
+	J *notice = card_notice();
+	if (notice && (!str(c->status, "iccid") ||
+		       text_equal(str(notice, "iccid"), str(c->status, "iccid")))) {
+		J *card = json_object_new_object();
+		integer(card, "serial", json_object_get_int(get(notice, "serial")));
+		integer(card, "kept", json_object_get_int(get(notice, "kept")));
+		json_object_object_add(value, "card", card);
+	}
+	json_object_put(notice);
 	if (atomic_json(CELL_RUN "/sms-history.json", value, false) < 0) {
 		json_object_put(value);
 		value = NULL;
@@ -296,8 +325,9 @@ static int archive(const char *pdu, const char *source, J *index)
 		string(decoded, "decode_error", cell_error);
 	}
 	J *row = json_object_new_object();
-	const char *names[] = {"peer", "text", "timestamp", "concat", "kind", "decode_error"};
-	for (size_t i = 0; i < 6; i++)
+	const char *names[] = {"peer",	 "text", "timestamp",	 "sent_at",
+			       "concat", "kind", "decode_error"};
+	for (size_t i = 0; i < 7; i++)
 		json_object_object_add(row, names[i], json_object_get(get(decoded, names[i])));
 	string(row, "id", digest);
 	integer(row, "received_at", time(NULL));
@@ -338,7 +368,11 @@ int sms_configure(struct controller *c, J *settings)
 		valid &=
 		    text_equal(json_object_get_string(json_object_array_get_idx(r, i)), wanted[i]);
 	json_object_put(r);
-	return valid ? 0 : errorf(CELL_MODEM, "SMS receive settings readback mismatch");
+	if (!valid)
+		return errorf(CELL_MODEM, "SMS receive settings readback mismatch");
+	c->sms_check_due = mono() + 5;
+	c->sms_check_failures = 0;
+	return 0;
 }
 
 J *sms_refresh(struct controller *c)
@@ -404,12 +438,111 @@ J *sms_refresh(struct controller *c)
 	return value;
 }
 
+static double sms_time(J *row)
+{
+	return json_object_get_double(get(row, "sent_at"));
+}
+
+static bool archived(J *inbox, const char *id)
+{
+	for (size_t i = 0; i < json_object_array_length(inbox); i++) {
+		J *row = json_object_array_get_idx(inbox, i);
+		if (text_equal(str(row, "id"), id))
+			return str(row, "raw_pdu") != NULL;
+	}
+	return false;
+}
+
+/* A full card refuses new messages, and one long message needs several slots.
+ * Free the oldest ones early, and only those already stored in the inbox. */
+static int sms_make_room(struct controller *c, J *snapshot)
+{
+	J *r = controller_query(c, "AT+CPMS?", 10, "+CPMS:");
+	if (!r)
+		return -1;
+	int used = json_object_get_int(json_object_array_get_idx(r, 1)),
+	    total = json_object_get_int(json_object_array_get_idx(r, 2));
+	json_object_put(r);
+	int low = total / 3 < 3 ? total / 3 : 3, target = total / 2 < 5 ? total / 2 : 5;
+	if (total < 1 || used < 1 || total - used > low)
+		return 0;
+	J *data = load();
+	if (!data)
+		return -1;
+	J *rows = get(snapshot, "messages"), *inbox = get(data, "inbox");
+	int removed = 0, rc = 0;
+	while (total - used + removed < target) {
+		J *oldest = NULL;
+		size_t at = 0;
+		for (size_t i = 0; i < json_object_array_length(rows); i++) {
+			J *row = json_object_array_get_idx(rows, i);
+			if ((!text_equal(str(row, "kind"), "received") &&
+			     !text_equal(str(row, "kind"), "status_report")) ||
+			    !archived(inbox, str(row, "pdu_sha256")))
+				continue;
+			if (!oldest || sms_time(row) < sms_time(oldest)) {
+				oldest = row;
+				at = i;
+			}
+		}
+		if (!oldest)
+			break;
+		char command[48];
+		snprintf(command, sizeof(command), "AT+CMGD=%d",
+			 json_object_get_int(get(oldest, "index")));
+		char *raw = controller_at(c, command, 5);
+		if (!raw) {
+			rc = -1;
+			break;
+		}
+		free(raw);
+		json_object_array_del_idx(rows, at, 1);
+		removed++;
+	}
+	json_object_put(data);
+	if (!removed)
+		return rc;
+	J *last = card_notice(), *notice = json_object_new_object();
+	integer(notice, "serial", json_object_get_int(get(last, "serial")) + 1);
+	integer(notice, "kept", used - removed);
+	string(notice, "iccid", str(c->status, "iccid"));
+	if (atomic_json(CARD_NOTICE, notice, true) < 0)
+		rc = -1;
+	json_object_put(last);
+	json_object_put(notice);
+	if (c->transport.poisoned)
+		return -1;
+	J *value = sms_refresh(c);
+	if (!value)
+		return -1;
+	json_object_put(value);
+	return rc;
+}
+
+/* A card that is already full announces nothing, so look once after setup. */
+static int sms_check_card(struct controller *c)
+{
+	c->sms_check_due = 0;
+	J *value = sms_refresh(c);
+	int rc = value ? sms_make_room(c, value) : -1;
+	json_object_put(value);
+	if (rc < 0 && !c->transport.poisoned && ++c->sms_check_failures < 5) {
+		c->sms_check_due = mono() + 60;
+		return 0;
+	}
+	return rc;
+}
+
 int sms_process_events(struct controller *c)
 {
 	J *events = c->transport.sms_events;
 	size_t n = json_object_array_length(events);
-	if (!n)
+	if (!n) {
+		if (c->initialized && c->sms_check_due && mono() >= c->sms_check_due &&
+		    text_equal(str(get(c->status, "sim"), "state"), "READY"))
+			return sms_check_card(c);
 		return 0;
+	}
 	if (n > 128)
 		n = 128;
 	for (size_t i = 0; i < n; i++) {
@@ -437,8 +570,14 @@ int sms_process_events(struct controller *c)
 			J *value = sms_refresh(c);
 			if (!value)
 				return -1;
-			json_object_put(value);
 			json_object_array_del_idx(events, 0, 1);
+			/* The message is stored already; clearing slots can be retried. */
+			int rc = sms_make_room(c, value);
+			json_object_put(value);
+			if (rc < 0 && c->transport.poisoned)
+				return -1;
+			if (rc < 0)
+				c->sms_check_due = mono() + 60;
 		}
 	}
 	J *published = sms_publish(c);

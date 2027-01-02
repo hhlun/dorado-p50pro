@@ -24,9 +24,9 @@ const protectedKey = f => f === 'd310c6f2833e97f7' || /^openwrt-(\d+\.\d+|snapsh
 const cronLine = t => t.split('\n').find(l => !l.trim().startsWith('#') && l.trim().endsWith(CMD));
 
 return hl.page({
-	configs: ['fstab', 'luci_plugins'],
-	load: () => Promise.all([L.resolveDefault(rcList(), {}), read(RCL), read(CRON), L.resolveDefault(mounts(), []), L.resolveDefault(fs.list(KEYS), []), L.resolveDefault(fs.list('/www' + L.resource('view/plugins')), [])]),
-	html(pg, [rc, rcl, cron, mnt, keys, plugins]) {
+	configs: ['fstab'],
+	load: () => Promise.all([L.resolveDefault(rcList(), {}), read(RCL), read(CRON), L.resolveDefault(mounts(), []), L.resolveDefault(fs.list(KEYS), [])]),
+	html(pg, [rc, rcl, cron, mnt, keys]) {
 		const list = Object.entries(rc).filter(([, v]) => v.start != null && v.start < 100).sort((a, b) => a[1].start - b[1].start || (a[0] > b[0] ? 1 : -1));
 		const cl = cronLine(cron), cur = cl ? cl.trim().split(/\s+/).slice(0, 5).join(' ') : WHEN[0][0];
 		const G = 'fstab.@global[0].', sys = m => !/^\/(rom|overlay)?$|^\/(dev|tmp|rom|proc|sys)(\/|$)|^\/(usr|www)\//.test(m.mount);
@@ -43,7 +43,6 @@ return hl.page({
 					row('自动挂载未配置的分区', pg.sw(G + 'anon_mount', { def: '0' })) + row('自动启用未配置的交换分区', pg.sw(G + 'anon_swap', { def: '0' })) + row('挂载前检查文件系统', pg.sw(G + 'check_fs', { def: '0' })) +
 					row('按现有设备重建配置', btn('生成配置…', 'outline', 'id="blkGen"'), '用检测到的分区覆盖现在的挂载配置') + row('挂载已配置的设备', btn('立即挂载', '', 'id="blkMnt"'))))
 				+ section('挂载配置', '<div id="mntCfg"></div>'), { lazy: () => hl.embed(document.getElementById('mntCfg'), 'system/mounts', m => hl.dropSections(m, 'global')) }],
-			['插件', '<div id="plugBox"></div>', { lazy: p => { const box = p.querySelector('#plugBox'); plugins.some(f => /\.js$/.test(f.name)) ? hl.embed(box, 'system/plugins') : box.innerHTML = emptyRow('没有安装 LuCI 插件') + note('装上支持插件中心的软件包后，会在这里出现开关。'); } }],
 			['软件源公钥', section('软件源公钥', card(keys.map(k => { const p = protectedKey(k.name); return row(esc(k.name), p ? badge('内置') : btn('删除', 'danger', `data-key="${esc(k.name)}"`), p ? '受保护，不能删除' : 'PEM 公钥'); }).join('') +
 				rowStack('添加公钥', `<div class="hl-stack">${hl.areaH('', '粘贴公钥内容、公钥文件的网址，或把文件拖进来…', 4, 'id="rkText" spellcheck="false" style="font-family:var(--mono);font-size:13px"')}<div class="ctl-group">${btn('添加公钥', 'primary', 'id="rkAdd"')}</div></div>`, '装第三方软件源的插件前，先把它的公钥加进来')))
 				+ note('每个公钥存成 <code>/etc/apk/keys/</code> 下的一个文件。')]

@@ -15,6 +15,6 @@ config cellular 'modem'
  option template_next_id '1'
 
 config sms 'sms'
- option max_count '50'
+ option max_count '150'
  option max_sent_count '10'
  option direct_receive '0'

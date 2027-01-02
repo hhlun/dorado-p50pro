@@ -70,6 +70,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/config/feeds.conf" feeds.conf
           ./scripts/feeds update -a
           ./scripts/feeds install -a -f
+          cp "$GITHUB_WORKSPACE"/scripts/sy108/patches/lpac/*.patch feeds/packages/utils/lpac/patches/
 
       - name: 检查内核补丁
         run: bash scripts/sy108/check-kernel-patches.sh "$GITHUB_WORKSPACE/openwrt"

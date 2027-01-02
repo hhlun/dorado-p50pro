@@ -222,11 +222,12 @@ diff --git a/Documentation/devicetree/bindings/arm/sprd/sprd.yaml b/Documentatio
 index 40fc3c8b9..d216471ac 100644
 --- a/Documentation/devicetree/bindings/arm/sprd/sprd.yaml
 +++ b/Documentation/devicetree/bindings/arm/sprd/sprd.yaml
-@@ -40,6 +40,10 @@ properties:
+@@ -40,6 +40,11 @@ properties:
                - sprd,ums9620-2h10
            - const: sprd,ums9620
  
 +      - items:
++          - const: soyealink,dorado
 +          - const: sprd,sy108
 +          - const: sprd,udx710
 +
